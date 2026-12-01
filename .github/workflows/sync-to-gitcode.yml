@@ -69,5 +69,7 @@ jobs:
           set -euo pipefail
           git remote add gitcode "https://gusijin1:${GITCODE_TOKEN}@gitcode.com/gusijin1/SnapGit.git"
           git push --force gitcode HEAD:refs/heads/main
-          git push --force gitcode --tags
+          # tag 同步非必需：GitCode 可能拒绝 force push tag（或 token 无 tag 写权限）
+          # 失败不应让整个同步标红；代码 + 安装包在上面的 main push 已完成
+          git push --force gitcode --tags || echo "Warning: tag push failed (non-critical)"
           echo "Sync to GitCode done."
