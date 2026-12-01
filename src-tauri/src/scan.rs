@@ -635,29 +635,29 @@ pub(crate) fn open_in_file_manager(repo_path: String) -> Result<()> {
 
     #[cfg(target_os = "windows")]
     {
-        return std::process::Command::new("explorer.exe")
+        std::process::Command::new("explorer.exe")
             .arg(&path)
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("无法打开文件管理器: {}", e));
+            .map_err(|e| format!("无法打开文件管理器: {}", e))
     }
 
     #[cfg(target_os = "macos")]
     {
-        return std::process::Command::new("open")
+        std::process::Command::new("open")
             .arg(&path)
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("无法打开文件管理器: {}", e));
+            .map_err(|e| format!("无法打开文件管理器: {}", e))
     }
 
     #[cfg(target_os = "linux")]
     {
-        return std::process::Command::new("xdg-open")
+        std::process::Command::new("xdg-open")
             .arg(&path)
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("无法打开文件管理器: {}", e));
+            .map_err(|e| format!("无法打开文件管理器: {}", e))
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

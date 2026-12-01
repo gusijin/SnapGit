@@ -82,7 +82,7 @@ pub(crate) fn open_repository(path: String) -> Result<RepositoryInfo> {
     })?;
     // 用闭包包住后续逻辑：所有 `?` 都先回到这里，
     // 保证取出的仓库实例一定归还 REPO_CACHE（open_repo 是 remove 语义）。
-    let result = (|| -> Result<RepositoryInfo> {
+    let build_info = || -> Result<RepositoryInfo> {
         let repo_name = PathBuf::from(&path)
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
@@ -98,7 +98,8 @@ pub(crate) fn open_repository(path: String) -> Result<RepositoryInfo> {
             name: repo_name,
             current_branch,
         })
-    })();
+    };
+    let result = build_info();
     return_repo(&path, repo);
     result
 }
