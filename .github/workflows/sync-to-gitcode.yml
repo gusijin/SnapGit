@@ -1,0 +1,73 @@
+name: Sync GitHub → GitCode (code + installers)
+
+# 每天把 GitHub 的 main 分支代码 + 最新版安装包同步到 GitCode。
+# 触发后流程：checkout GitHub 代码 → 下载最新版 Release 安装包到 releases/
+# → 把 README 下载链接改成仓库内路径 → force push 到 GitCode main + 全部 tag。
+
+on:
+  schedule:
+    # GitHub Actions 的 cron 用 UTC，02:00 UTC = 北京时间 10:00
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sync-to-gitcode
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GitHub main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download latest release installers into releases/
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          echo "Latest release: $TAG"
+          rm -rf releases
+          mkdir -p releases
+          gh release download "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir releases \
+            --pattern '*.exe' \
+            --pattern '*.dmg' \
+            --pattern '*.deb' \
+            --pattern '*.AppImage' \
+            --clobber
+          echo "Downloaded installers:"
+          ls -lh releases
+
+      - name: Rewrite README download links to repo-local releases/
+        run: python3 scripts/rewrite_readme_links.py
+
+      - name: Commit locally
+        run: |
+          git config user.name "sync-bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: sync from GitHub ($(date -u +%F))"
+          fi
+
+      - name: Push to GitCode
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          git remote add gitcode "https://gusijin1:${GITCODE_TOKEN}@gitcode.com/gusijin1/SnapGit.git"
+          git push --force gitcode HEAD:refs/heads/main
+          git push --force gitcode --tags
+          echo "Sync to GitCode done."
