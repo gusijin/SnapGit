@@ -93,8 +93,7 @@ fn build_menu(
         true,
         None::<&str>,
     )?;
-    let log_item =
-        CheckMenuItem::with_id(app, "show-log", "历史视图", true, false, None::<&str>)?;
+    let log_item = CheckMenuItem::with_id(app, "show-log", "历史视图", true, false, None::<&str>)?;
     // 提交日志面板（勾选 = 展开）：与前端 logCollapsed 取反同步，默认展开
     let toggle_log_panel_item = CheckMenuItem::with_id(
         app,
@@ -230,7 +229,10 @@ fn build_menu(
         ("menu.cut".into(), TextItem::Predefined(cut_item)),
         ("menu.copy".into(), TextItem::Predefined(copy_item)),
         ("menu.paste".into(), TextItem::Predefined(paste_item)),
-        ("menu.selectAll".into(), TextItem::Predefined(select_all_item)),
+        (
+            "menu.selectAll".into(),
+            TextItem::Predefined(select_all_item),
+        ),
         ("menu.config".into(), TextItem::Normal(repo_config_item)),
         ("menu.commit".into(), TextItem::Normal(commit_item)),
         ("menu.push".into(), TextItem::Normal(push_item)),
@@ -241,7 +243,10 @@ fn build_menu(
             "menu.checkoutBranch".into(),
             TextItem::Normal(checkout_branch_item),
         ),
-        ("menu.worktreeView".into(), TextItem::Check(worktree_item.clone())),
+        (
+            "menu.worktreeView".into(),
+            TextItem::Check(worktree_item.clone()),
+        ),
         ("menu.logView".into(), TextItem::Check(log_item.clone())),
         (
             "menu.logPanel".into(),
@@ -291,9 +296,10 @@ fn sync_locales(app: &App, locales: &[(String, String)]) {
     };
 
     let unchanged = current.len() == locales.len()
-        && current.iter().zip(locales.iter()).all(|(item, (code, _))| {
-            item.id().0 == format!("set-locale-{}", code)
-        });
+        && current
+            .iter()
+            .zip(locales.iter())
+            .all(|(item, (code, _))| item.id().0 == format!("set-locale-{}", code));
     if unchanged {
         for (item, (_, label)) in current.iter().zip(locales.iter()) {
             let _ = item.set_text(label);

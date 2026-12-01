@@ -411,8 +411,7 @@ pub(crate) async fn get_initial_data(repo_path: String) -> Result<InitialData> {
     let branches = get_branches(repo_path.clone(), Some(false));
     let commits = get_commits(repo_path.clone(), 50, Some(0));
     let statuses = get_file_status(repo_path, Some(false), Some(true));
-    let (current, branches, commits, statuses) =
-        tokio::join!(current, branches, commits, statuses);
+    let (current, branches, commits, statuses) = tokio::join!(current, branches, commits, statuses);
     Ok(InitialData {
         current_branch: current.ok(),
         branches: branches.ok(),

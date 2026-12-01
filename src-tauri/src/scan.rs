@@ -909,9 +909,7 @@ pub(crate) fn scan_directory(
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "unknown".to_string());
         let project = ScannedProject {
-            path: normalize_windows_path(dir)
-                .to_string_lossy()
-                .to_string(),
+            path: normalize_windows_path(dir).to_string_lossy().to_string(),
             name,
             vcs_type: "git".to_string(),
         };
@@ -927,9 +925,7 @@ pub(crate) fn scan_directory(
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "unknown".to_string());
         let project = ScannedProject {
-            path: normalize_windows_path(dir)
-                .to_string_lossy()
-                .to_string(),
+            path: normalize_windows_path(dir).to_string_lossy().to_string(),
             name,
             vcs_type: "svn".to_string(),
         };
@@ -970,7 +966,14 @@ pub(crate) fn scan_directory(
             continue;
         }
 
-        scan_directory(&path, current_depth + 1, max_depth, projects, visited, on_found);
+        scan_directory(
+            &path,
+            current_depth + 1,
+            max_depth,
+            projects,
+            visited,
+            on_found,
+        );
     }
 }
 
@@ -996,7 +999,14 @@ pub(crate) async fn scan_projects(app: AppHandle) -> Result<Vec<ScannedProject>>
                 Ok(c) => c,
                 Err(_) => continue,
             };
-            scan_directory(&canonical_base, 1, 4, &mut projects, &mut visited, &on_found);
+            scan_directory(
+                &canonical_base,
+                1,
+                4,
+                &mut projects,
+                &mut visited,
+                &on_found,
+            );
         }
 
         // 去重
