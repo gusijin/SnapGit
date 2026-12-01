@@ -12,7 +12,8 @@ on:
 
 concurrency:
   group: sync-to-gitcode
-  cancel-in-progress: false
+  # 新 run 触发时取消卡住的旧 run，避免两次同时 push 撞锁
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -68,8 +69,11 @@ jobs:
         run: |
           set -euo pipefail
           git remote add gitcode "https://gusijin1:${GITCODE_TOKEN}@gitcode.com/gusijin1/SnapGit.git"
-          git push --force gitcode HEAD:refs/heads/main
-          # tag 同步非必需：GitCode 可能拒绝 force push tag（或 token 无 tag 写权限）
-          # 失败不应让整个同步标红；代码 + 安装包在上面的 main push 已完成
-          git push --force gitcode --tags || echo "Warning: tag push failed (non-critical)"
+          # 先 fetch 远端当前值，作为 lease 基准：
+          # 若另一个 run 在我们 fetch 之后改了 main，push 会被拒绝而非盲目覆盖，
+          # 避免 "cannot lock ref ... expected xxx" 并发撞锁。
+          git fetch --quiet gitcode main
+          REMOTE_BEFORE="$(git rev-parse FETCH_HEAD)"
+          git push --force-with-lease="refs/heads/main:${REMOTE_BEFORE}" gitcode HEAD:refs/heads/main
+          # tag 不在同步需求内，且 GitCode 反复拒绝 force push tag，故不同步。
           echo "Sync to GitCode done."
