@@ -90,7 +90,10 @@ pub(crate) async fn list_tags(repo_path: String) -> Result<Vec<TagInfo>> {
 /// 列出远端标签（ls-remote，只读查询，不修改本地引用）。
 /// 可能受网络 / 认证影响，前端按需调用，不进首屏路径。
 #[command]
-pub(crate) async fn list_remote_tags(repo_path: String, remote: String) -> Result<Vec<RemoteTagInfo>> {
+pub(crate) async fn list_remote_tags(
+    repo_path: String,
+    remote: String,
+) -> Result<Vec<RemoteTagInfo>> {
     tokio::task::spawn_blocking(move || {
         let _guard = git_read_guard();
         let output = git_command()
@@ -117,8 +120,12 @@ pub(crate) async fn list_remote_tags(repo_path: String, remote: String) -> Resul
         let mut tags = Vec::new();
         for line in stdout.lines() {
             // 形如 "<sha>\trefs/tags/v1.0.0"
-            let Some((oid, refs)) = line.split_once('\t') else { continue };
-            let Some(name) = refs.strip_prefix("refs/tags/") else { continue };
+            let Some((oid, refs)) = line.split_once('\t') else {
+                continue;
+            };
+            let Some(name) = refs.strip_prefix("refs/tags/") else {
+                continue;
+            };
             if name.is_empty() {
                 continue;
             }
