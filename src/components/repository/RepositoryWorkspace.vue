@@ -12,6 +12,7 @@ defineProps<{
   logPaneFlex: number
   logDetailFlex: number
   logCollapsed: boolean
+  repoPath: string
   commits: Commit[]
   selectedCommitId: string
   loadingMoreCommits: boolean
@@ -46,6 +47,8 @@ const emit = defineEmits<{
   (event: 'open-history', id: string): void
   (event: 'load-more'): void
   (event: 'exit-log'): void
+  (event: 'toast', payload: { message: string; type: 'success' | 'error' }): void
+  (event: 'tag-created'): void
 }>()
 
 const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
@@ -92,6 +95,7 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
           <div class="log-area" :style="{ flex: logCollapsed ? '0 0 30px' : logAreaFlex }">
             <LogView 
               :collapsed="logCollapsed" @update:collapsed="updateCollapsed"
+              :repo-path="repoPath"
               :commits="commits"
               :selected-id="selectedCommitId"
               :loading-more="loadingMoreCommits"
@@ -100,6 +104,8 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
               @select-commit="emit('select-commit', $event)"
               @open-history="emit('open-history', $event)"
               @load-more="emit('load-more')"
+              @toast="emit('toast', $event)"
+              @tag-created="emit('tag-created')"
             />
           </div>
         </template>
@@ -111,6 +117,7 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
               <LogView 
                 :collapsed="logCollapsed" @update:collapsed="updateCollapsed"
                 :collapse-to-side="true"
+                :repo-path="repoPath"
                 :commits="commits"
                 :selected-id="selectedCommitId"
                 :loading-more="loadingMoreCommits"
@@ -118,6 +125,8 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
               @select-commit="emit('select-commit', $event)"
               @open-history="emit('open-history', $event)"
               @load-more="emit('load-more')"
+              @toast="emit('toast', $event)"
+              @tag-created="emit('tag-created')"
               :show-exit-button="true"
               @exit-log="emit('exit-log')"
             />

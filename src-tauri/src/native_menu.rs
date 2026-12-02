@@ -56,6 +56,7 @@ pub(crate) struct NativeMenuState {
     log_panel_item: CheckMenuItem<Wry>,
     sidebar_item: CheckMenuItem<Wry>,
     submodules_item: CheckMenuItem<Wry>,
+    tags_item: CheckMenuItem<Wry>,
     theme_item: CheckMenuItem<Wry>,
     /// (i18n key, 菜单项)：前端切换语言时按 key 逐个 set_text。
     text_items: Vec<(String, TextItem)>,
@@ -111,6 +112,8 @@ fn build_menu(
         false,
         None::<&str>,
     )?;
+    let toggle_tags_item =
+        CheckMenuItem::with_id(app, "toggle-tags", "标签", true, false, None::<&str>)?;
     let toggle_sidebar_item =
         CheckMenuItem::with_id(app, "toggle-sidebar", "侧边栏", true, true, None::<&str>)?;
     let toggle_theme_item =
@@ -192,6 +195,7 @@ fn build_menu(
             &view_sep1,
             &toggle_log_panel_item,
             &toggle_submodules_item,
+            &toggle_tags_item,
             &toggle_sidebar_item,
             &view_sep2,
             &toggle_theme_item,
@@ -257,6 +261,10 @@ fn build_menu(
             TextItem::Check(toggle_submodules_item.clone()),
         ),
         (
+            "menu.tags".into(),
+            TextItem::Check(toggle_tags_item.clone()),
+        ),
+        (
             "menu.sidebar".into(),
             TextItem::Check(toggle_sidebar_item.clone()),
         ),
@@ -277,6 +285,7 @@ fn build_menu(
             log_panel_item: toggle_log_panel_item,
             sidebar_item: toggle_sidebar_item,
             submodules_item: toggle_submodules_item,
+            tags_item: toggle_tags_item,
             theme_item: toggle_theme_item,
             text_items,
         },
@@ -405,6 +414,9 @@ pub(crate) fn setup_native_menu(app: &App) -> tauri::Result<()> {
         }
         if let Some(visible) = payload.get("submodulesVisible").and_then(|v| v.as_bool()) {
             let _ = state.submodules_item.set_checked(visible);
+        }
+        if let Some(visible) = payload.get("tagsVisible").and_then(|v| v.as_bool()) {
+            let _ = state.tags_item.set_checked(visible);
         }
         if let Some(visible) = payload.get("logPanelVisible").and_then(|v| v.as_bool()) {
             let _ = state.log_panel_item.set_checked(visible);

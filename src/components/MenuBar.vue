@@ -27,6 +27,7 @@ import {
 // （子模块 / 侧边栏 / 提交日志面板 / 工作视图 / 历史视图）
 const props = defineProps<{
   submoduleVisible?: boolean
+  tagsVisible?: boolean
   sidebarCollapsed?: boolean
   logCollapsed?: boolean
   currentView?: 'worktree' | 'log'
@@ -35,7 +36,7 @@ const props = defineProps<{
 const emit = defineEmits([
   'open-repo', 'clone-repo', 'commit', 'push', 'pull',
   'branch', 'checkout-branch', 'refresh',
-  'repo-config', 'quit', 'about', 'toggle-theme', 'toggle-submodules', 'toggle-sidebar',
+  'repo-config', 'quit', 'about', 'toggle-theme', 'toggle-submodules', 'toggle-tags', 'toggle-sidebar',
   'show-working-tree', 'show-log', 'toggle-log-panel'
 ])
 
@@ -139,6 +140,12 @@ const menuItems = computed<MenuEntry[]>(() => [
         labelKey: 'menu.submodules',
         action: 'toggle-submodules',
         checked: props.submoduleVisible === true
+      },
+      {
+        type: 'check',
+        labelKey: 'menu.tags',
+        action: 'toggle-tags',
+        checked: props.tagsVisible === true
       },
       {
         type: 'check',

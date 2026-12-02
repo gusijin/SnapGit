@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Search, X, GitCommitVertical, GitBranch, Tag, History, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { Search, X, GitCommitVertical, GitBranch, Tag, Plus, History, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { createTag } from '../api/git'
 import { computeCommitGraph, GRAPH_ROW_HEIGHT, GRAPH_LANE_WIDTH, type GraphCurve } from '../utils/commitGraph'
 import type { Commit } from '../types'
 
 interface Props {
   commits: Commit[]
+  /** 仓库路径：有值时提交行右键菜单可用（创建标签需要它） */
+  repoPath?: string
   selectedId?: string
   // 分页加载状态：滚动到底自动加载更早历史
   loadingMore?: boolean
@@ -23,7 +30,14 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const emit = defineEmits(['select-commit', 'open-history', 'exit-log', 'load-more'])
+const emit = defineEmits<{
+  (e: 'select-commit', id: string): void
+  (e: 'open-history', id: string): void
+  (e: 'exit-log'): void
+  (e: 'load-more'): void
+  (e: 'toast', payload: { message: string; type: 'success' | 'error' }): void
+  (e: 'tag-created'): void
+}>()
 const { t } = useI18n()
 
 // 折叠状态：父组件通过 v-model:collapsed 接管（用于同步调整外层 flex 分配），
@@ -171,6 +185,70 @@ function handleSelect(id: string) {
   emit('select-commit', id)
 }
 
+// ===== 提交行右键：为该提交创建标签 =====
+const contextMenu = reactive({ visible: false, x: 0, y: 0, commitId: '' })
+const showCreate = ref(false)
+const newTagName = ref('')
+const newTagMessage = ref('')
+const creating = ref(false)
+
+function openContextMenu(e: MouseEvent, commit: Commit) {
+  e.preventDefault()
+  e.stopPropagation()
+  if (!props.repoPath) return
+  contextMenu.commitId = commit.id
+  contextMenu.x = Math.min(e.clientX, window.innerWidth - 190)
+  contextMenu.y = Math.min(e.clientY, window.innerHeight - 100)
+  contextMenu.visible = true
+  document.addEventListener('mousedown', closeMenuOutside)
+  document.addEventListener('keydown', onMenuKey)
+}
+
+function closeMenu() {
+  contextMenu.visible = false
+  document.removeEventListener('mousedown', closeMenuOutside)
+  document.removeEventListener('keydown', onMenuKey)
+}
+
+function closeMenuOutside(e: MouseEvent) {
+  const el = document.getElementById('log-row-menu')
+  if (el && !el.contains(e.target as Node)) closeMenu()
+}
+
+function onMenuKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeMenu()
+}
+
+function onDocScroll() {
+  if (contextMenu.visible) closeMenu()
+}
+
+function openCreateDialog() {
+  const commitId = contextMenu.commitId
+  closeMenu()
+  if (!commitId) return
+  newTagName.value = ''
+  newTagMessage.value = ''
+  showCreate.value = true
+}
+
+async function confirmCreate() {
+  const name = newTagName.value.trim()
+  if (!name || creating.value || !props.repoPath) return
+  const target = contextMenu.commitId
+  creating.value = true
+  showCreate.value = false
+  try {
+    await createTag(props.repoPath, name, newTagMessage.value, target)
+    emit('toast', { message: t('tagPanel.created', { name }), type: 'success' })
+    emit('tag-created')
+  } catch (e) {
+    emit('toast', { message: e?.toString?.() || String(e), type: 'error' })
+  } finally {
+    creating.value = false
+  }
+}
+
 // ===== 滚动分页：滚动到底自动加载更早的提交 =====
 const logItemsRef = ref<HTMLElement | null>(null)
 
@@ -197,6 +275,13 @@ watch(() => props.commits.length, () => {
 
 onMounted(() => {
   nextTick(checkFill)
+  document.addEventListener('scroll', onDocScroll, true)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('scroll', onDocScroll, true)
+  document.removeEventListener('mousedown', closeMenuOutside)
+  document.removeEventListener('keydown', onMenuKey)
 })
 </script>
 
@@ -266,7 +351,8 @@ onMounted(() => {
     </div>
 
     <div v-else class="log-list">
-      <!-- @contextmenu.prevent.stop：日志列表禁用右键，不弹出任何菜单（搜索框不在本容器内，仍可正常右键粘贴） -->
+      <!-- 容器空白处右键保持禁用（搜索框不在本容器内，仍可正常右键粘贴）；
+           提交行另有右键菜单「创建标签」，事件在行上 stopPropagation，不会冒泡到这里 -->
       <!-- 行高单一数据源：由 commitGraph.ts 的 GRAPH_ROW_HEIGHT 注入 CSS 变量，
            列表行、图谱列、SVG 画布与连线坐标共用，改行高只需改那一处常量。 -->
       <div
@@ -283,6 +369,7 @@ onMounted(() => {
           :class="{ selected: commit.id === selectedId }"
           @click="handleSelect(commit.id)"
           @dblclick="emit('open-history', commit.id)"
+          @contextmenu="openContextMenu($event, commit)"
         >
           <!-- 图谱列：SourceTree 风格的泳道/节点/合并连线 -->
           <div class="col-graph" :style="{ width: graphWidth + 'px' }">
@@ -359,10 +446,102 @@ onMounted(() => {
       </div>
     </div>
     </div>
+
+    <!-- 提交行右键菜单：遮罩接住外部点击，菜单 Teleport 到 body 避免被列表 overflow 裁切 -->
+    <Teleport to="body">
+      <div
+        v-if="contextMenu.visible"
+        class="context-mask"
+        @click="closeMenu"
+        @contextmenu.prevent="closeMenu"
+      ></div>
+      <div
+        v-if="contextMenu.visible"
+        id="log-row-menu"
+        class="context-menu"
+        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+        @click.stop
+      >
+        <button class="menu-item" @click="openCreateDialog">
+          <Tag :size="14" class="menu-icon" /> {{ t('logView.createTag') }}
+        </button>
+      </div>
+    </Teleport>
+
+    <!-- 为右键的提交创建标签：target 固定为该提交 SHA，不需要手填 -->
+    <Dialog :open="showCreate" @update:open="showCreate = $event">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ t('tagPanel.createDialogTitle') }}</DialogTitle>
+          <DialogDescription>
+            {{ t('logView.createTagDesc', { sha: contextMenu.commitId.slice(0, 7) }) }}
+          </DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-3 py-1">
+          <div class="grid gap-1.5">
+            <Label for="log-tag-name">{{ t('tagPanel.nameLabel') }}</Label>
+            <Input id="log-tag-name" v-model="newTagName" :placeholder="t('tagPanel.namePlaceholder')" autofocus @keydown.enter="confirmCreate" />
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="log-tag-message">{{ t('tagPanel.messageLabel') }}</Label>
+            <Input id="log-tag-message" v-model="newTagMessage" :placeholder="t('tagPanel.messagePlaceholder')" @keydown.enter="confirmCreate" />
+          </div>
+        </div>
+        <DialogFooter class="!justify-end gap-2">
+          <Button variant="outline" @click="showCreate = false">{{ t('tagPanel.cancel') }}</Button>
+          <Button :disabled="!newTagName.trim() || creating" @click="confirmCreate">
+            <Plus :size="14" /> {{ t('tagPanel.createBtn') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
 <style scoped>
+/* 提交行右键菜单（与 BranchPanel / FileList 的上下文菜单视觉一致） */
+.context-menu {
+  position: fixed;
+  z-index: 9999;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-medium);
+  border-radius: 6px;
+  box-shadow: var(--shadow-dialog);
+  padding: 4px 0;
+  min-width: 170px;
+}
+
+.context-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 16px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: left;
+  transition: background-color 0.1s;
+}
+
+.menu-item:hover {
+  background-color: var(--bg-active);
+  color: var(--text-bright);
+}
+
+.menu-icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
 .log-viewer {
   display: flex;
   flex-direction: column;

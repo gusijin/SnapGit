@@ -38,6 +38,8 @@ mod diff;
 
 mod stash_submodules;
 
+mod tags;
+
 mod edit_menu;
 
 #[cfg(target_os = "macos")]
@@ -53,6 +55,7 @@ pub(crate) use mutations::*;
 pub(crate) use repository::*;
 pub(crate) use scan::*;
 pub(crate) use stash_submodules::*;
+pub(crate) use tags::*;
 
 fn main() {
     tauri::Builder::default()
@@ -195,6 +198,13 @@ fn main() {
             update_submodule,
             sync_submodules,
             remove_submodule,
+            list_tags,
+            list_remote_tags,
+            create_tag,
+            delete_tag,
+            push_tag,
+            fetch_tags,
+            checkout_tag,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

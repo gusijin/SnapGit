@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted } from 'vue'
+import { defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRepository } from '../composables/useRepository'
 import MenuBar from '../components/MenuBar.vue'
 import AboutDialog from '../components/AboutDialog.vue'
@@ -8,6 +8,7 @@ import ToolBar from '../components/ToolBar.vue'
 import RepositoryList from '../components/RepositoryList.vue'
 import BranchPanel from '../components/BranchPanel.vue'
 import SubmodulePanel from '../components/SubmodulePanel.vue'
+import TagPanel from '../components/TagPanel.vue'
 import RepositoryWorkspace from '../components/repository/RepositoryWorkspace.vue'
 import {
   Dialog,
@@ -42,20 +43,33 @@ const {
   checkoutTargetBranch, showStashDialog, stashMessage, stashIncludeUntracked, stashKeepIndex, isStashing,
   toastMessage, toastType, toastVisible, errorDialogVisible, errorMessage, showPushDialog, pushDialogBranch,
   pushDialogAuthMode, pushDialogError, showCloneDialog, showRepoConfig, configRepoPath, showCheckoutBranch,
-  branchPanelRef, submodulePanelRef, showSubmodulePanel, showAbout, showInitRepoDialog, pendingInitPath, initing,
+  branchPanelRef, submodulePanelRef, showSubmodulePanel, showTagsPanel,
+  showAbout, showInitRepoDialog, pendingInitPath, initing,
   showNoRemoteDialog, showPullDivergedDialog, pullConflictActive, pendingPullStrategy,
   showAddRemoteDialog, showWelcomeDialog, isPulling, isPushing, statusBarMode, statusBarText,
-  handleOpenRepo, handleCommitFromToolbar, handlePush, handlePull, refreshAll, loadFullBranches, handleCheckoutBranch,
+  handleOpenRepo, handleCommitFromToolbar, handlePush, handlePull, refreshAll, refreshCommitsForRefs, loadFullBranches, handleCheckoutBranch,
   handleMenuAction, openScannedProject, requestDeleteProject, openRepoConfig, loadProjectFileTree,
   handleSelectFileFromTree, handleCheckoutFastForward, handleCheckoutForce, handleCheckoutCancel, handleCreateBranch,
   handleMergeBranch, handleRenameBranch, handleDeleteBranch, handleDeleteRemoteBranch, handlePushBranch,
-  handleCheckoutRemote, handleStashApply, handleStashDrop, onSubmoduleChanged, openSubmodule, handleSelectFiles,
+  handleCheckoutRemote, handleCheckoutTag, handleStashApply, handleStashDrop, onSubmoduleChanged, openSubmodule, handleSelectFiles,
   handleStageFiles, requestCommitFiles, handleDiscardFiles, handleOpenFile, finishPullResolve, abortPullResolve,
   loadMoreCommits, handleSelectCommit, openCommitHistory, exitLogView, startResizeCenter, startResizeLogView,
   startResizeLogDetail, startResizeBranchPanel, startResizeLeftPanel, cancelCommit, handleCommitAndPush, handleCommit,
   cancelDeleteProject, confirmDeleteProject, confirmInitRepo, openAddRemoteDialog, handlePullStrategy, onRemoteAdded,
-  confirmStash, autoScanProjects, handlePushed, handleCloned, handlePullConflict, t,
+  confirmStash, autoScanProjects, handlePushed, handleCloned, handlePullConflict, showToast, t,
 } = useRepository()
+
+// 标签面板的操作反馈统一走全局 toast / 错误弹窗
+function handleTagToast(payload: { message: string; type: 'success' | 'error' }) {
+  showToast(payload.message, payload.type)
+}
+
+// 日志右键创建标签后：刷新日志行的 refs 标记与左侧标签列表，保留当前选中提交
+const tagPanelRef = ref<InstanceType<typeof TagPanel> | null>(null)
+function onTagCreated() {
+  void refreshCommitsForRefs()
+  tagPanelRef.value?.refresh()
+}
 
 // 首屏之后在空闲时预热对话框 chunk：把模块下载/执行挪出关键路径，
 // 用户真正点开对话框时 import() 直接命中模块缓存，无加载延迟。
@@ -93,10 +107,12 @@ onMounted(() => {
       @repo-config="handleMenuAction('repo-config')"
       @about="showAbout = true"
       :submodule-visible="showSubmodulePanel"
+      :tags-visible="showTagsPanel"
       :sidebar-collapsed="leftPanelCollapsed"
       :current-view="mainView"
       :log-collapsed="logCollapsed"
       @toggle-submodules="handleMenuAction('toggle-submodules')"
+      @toggle-tags="handleMenuAction('toggle-tags')"
       @toggle-sidebar="handleMenuAction('toggle-sidebar')"
       @toggle-log-panel="handleMenuAction('toggle-log-panel')"
       @show-working-tree="handleMenuAction('show-working-tree')"
@@ -152,8 +168,8 @@ onMounted(() => {
         />
         
         <div v-if="repoPath" class="resize-handle" @mousedown="startResizeBranchPanel"></div>
-        
-        <BranchPanel 
+
+        <BranchPanel
           v-if="repoPath"
           ref="branchPanelRef"
           :repo-path="repoPath"
@@ -192,6 +208,16 @@ onMounted(() => {
           @open-submodule="openSubmodule"
           @added="onSubmoduleChanged"
         />
+
+        <!-- 标签面板：与子模块面板一样默认隐藏，由「视图 → 标签」切换；defer-load 等首屏就绪再读引用库 -->
+        <TagPanel
+          v-if="repoPath && showTagsPanel"
+          ref="tagPanelRef"
+          :repo-path="repoPath"
+          :defer-load="!firstScreenReady"
+          @toast="handleTagToast"
+          @checkout="handleCheckoutTag"
+        />
       </aside>
 
       <!-- 仓库面板与变更文件面板之间的左右拖拽分隔条（折叠时一并隐藏，避免孤立拖拽条） -->
@@ -205,6 +231,7 @@ onMounted(() => {
       :log-pane-flex="logPaneFlex"
       :log-detail-flex="logDetailFlex"
       :log-collapsed="logCollapsed"
+      :repo-path="repoPath || ''"
       :commits="commits"
       :selected-commit-id="currentCommitId"
       :loading-more-commits="loadingMoreCommits"
@@ -236,6 +263,8 @@ onMounted(() => {
       @open-history="openCommitHistory"
       @load-more="loadMoreCommits"
       @exit-log="exitLogView"
+      @toast="handleTagToast"
+      @tag-created="onTagCreated"
     />
       </div>
 

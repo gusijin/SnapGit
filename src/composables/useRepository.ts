@@ -5,7 +5,7 @@ import {
   getCommits, getBranches, getFileStatus, getInitialData, stageFiles, discardFile, commitChanges,
   checkoutBranch, pullBranch, pullWithStrategy, openRepository, initRepository, saveRecentRepository, openFolderDialog,
   scanProjects, getFileTree, getFileDiff, getCommitFiles,
-  createBranch, mergeBranch, renameBranch, checkoutRemoteBranch,
+  createBranch, mergeBranch, renameBranch, checkoutRemoteBranch, checkoutTag,
   getUpstream, getRemotes, getRemoteUrl, pushChanges, deleteBranch, deleteRemoteBranch,
   stashCreate, stashList, stashApply, stashDrop, openEditWindow,
   finishMerge, continueRebase, abortMerge, abortRebase,
@@ -36,6 +36,8 @@ const FIRST_LAUNCH_KEY = 'snapgit-first-launch'
 const SCANNED_PROJECTS_KEY = 'snapgit-scanned-projects'
 // 「视图 → 子模块」显隐偏好：默认隐藏，用户在视图菜单切换后写入，重启保留
 const SUBMODULE_PANEL_KEY = 'snapgit-show-submodules'
+// 「视图 → 标签」显隐偏好：与子模块面板一致，默认隐藏，切换后写入，重启保留
+const TAGS_PANEL_KEY = 'snapgit-show-tags'
 
 // 判断操作系统：macOS 使用原生菜单栏，隐藏窗口内菜单栏
 // 优先使用 navigator.platform（更可靠），userAgent 作为后备
@@ -172,7 +174,7 @@ const projectToDelete = ref<ScannedProject | null>(null)
 const checkoutError = ref<string | null>(null)
 const checkoutTargetBranch = ref('')
 
-// ===== 分支面板拖动调整大小 =====
+// ===== 分支面板拖动调整大小（仅分支可拖；子模块 / 标签保持内容自适应） =====
 let resizeStartY = 0
 let resizeStartFlex = 0
 let leftPanelHeight = 0
@@ -183,12 +185,12 @@ function startResizeBranchPanel(e: MouseEvent) {
   isResizingBranchPanel.value = true
   resizeStartY = e.clientY
   resizeStartFlex = branchPanelFlex.value
-  
+
   const leftPanel = document.querySelector('.left-panel') as HTMLElement
   if (leftPanel) {
     leftPanelHeight = leftPanel.clientHeight
   }
-  
+
   document.addEventListener('mousemove', onResizeBranchPanelMove)
   document.addEventListener('mouseup', stopResizeBranchPanel)
   document.body.style.cursor = 'ns-resize'
@@ -1304,6 +1306,18 @@ async function handleCheckoutRemote(remoteBranchName: string) {
   }
 }
 
+// 检出标签：进入游离 HEAD，HEAD 变化需要刷新分支/日志/工作区全部数据
+async function handleCheckoutTag(tagName: string) {
+  if (!repoPath.value) return
+  try {
+    await checkoutTag(repoPath.value, tagName)
+    await refreshAll()
+    showToast(t('tagPanel.checkedOut', { name: tagName }), 'success')
+  } catch (e: any) {
+    showToast(t('tagPanel.checkoutFailed', { error: e?.toString?.() || String(e) }), 'error')
+  }
+}
+
 async function handlePull() {
   if (!repoPath.value) {
     showToast(t('repository.noRepoOpen'), 'error')
@@ -1552,6 +1566,16 @@ function readSubmodulePanelVisible(): boolean {
   }
 }
 const showSubmodulePanel = ref(readSubmodulePanelVisible())
+
+// 标签面板显隐（视图菜单可切换）：默认隐藏，只有存过 '1' 才显示
+function readTagsPanelVisible(): boolean {
+  try {
+    return localStorage.getItem(TAGS_PANEL_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const showTagsPanel = ref(readTagsPanelVisible())
 
 // 「不是 Git 仓库 → 询问是否初始化为新仓库」对话框状态
 // 用户在菜单栏/工具栏打开普通文件夹时触发，确认后调 init_repository 初始化
@@ -1934,6 +1958,22 @@ async function refreshAll() {
   commitFiles.value = []
 }
 
+// 创建标签后只重拉提交列表刷新 refs 标记：不动选中提交 / 文件详情 / 视图模式，
+// 避免用户在日志视图里打个标签就被踢回工作区。
+async function refreshCommitsForRefs() {
+  const path = repoPath.value
+  if (!path) return
+  try {
+    const limit = Math.max(commits.value.length, 50)
+    const fresh = await getCommits(path, limit, 0)
+    commits.value = fresh
+    noMoreCommits.value = fresh.length < limit
+    loadingMoreCommits.value = false
+  } catch (e) {
+    console.error('刷新提交日志失败:', e)
+  }
+}
+
 // ===== 工作区文件自动刷新 =====
 
 // 判断路径是否位于 .git 内部（git 自身的写操作会频繁触发事件，必须过滤，防止自刷新死循环）
@@ -2156,6 +2196,9 @@ function handleMenuAction(payload: any) {
     case 'toggle-submodules':
       showSubmodulePanel.value = !showSubmodulePanel.value
       break
+    case 'toggle-tags':
+      showTagsPanel.value = !showTagsPanel.value
+      break
     case 'toggle-log-panel':
       // 与 LogView 自带折叠按钮、macOS「视图 → 提交日志面板」共用同一状态
       logCollapsed.value = !logCollapsed.value
@@ -2233,6 +2276,7 @@ function syncNativeMenu() {
     dark: theme.value === 'dark',
     sidebarCollapsed: leftPanelCollapsed.value,
     submodulesVisible: showSubmodulePanel.value,
+    tagsVisible: showTagsPanel.value,
     logPanelVisible: !logCollapsed.value,
     view: mainView.value,
     t,
@@ -2242,7 +2286,7 @@ function syncNativeMenu() {
 
 // 任一状态变化都重发完整快照；启动时 onMounted 再发一次（含从 localStorage 恢复的偏好）。
 // 语言变化同时会刷新 labels，原生菜单文案跟着界面语言切换。
-watch([locale, theme, leftPanelCollapsed, showSubmodulePanel, logCollapsed, mainView], syncNativeMenu)
+watch([locale, theme, leftPanelCollapsed, showSubmodulePanel, showTagsPanel, logCollapsed, mainView], syncNativeMenu)
 
 // 应用级快捷键：Windows/Linux 全量注册（菜单不标快捷键）；macOS 只保留 ⌘B，
 // 其余 ⌘S/⇧⌘P/⇧⌘L/⌘R 由原生菜单 accelerator 派发，前端注册会导致执行两次。
@@ -2272,6 +2316,11 @@ function onAppShortcut(e: KeyboardEvent) {
 // 子模块面板显隐：视图菜单切换后写入 localStorage（下次启动恢复）
 watch(showSubmodulePanel, (v) => {
   try { localStorage.setItem(SUBMODULE_PANEL_KEY, v ? '1' : '0') } catch {}
+})
+
+// 标签面板显隐：同上，偏好跨重启保留
+watch(showTagsPanel, (v) => {
+  try { localStorage.setItem(TAGS_PANEL_KEY, v ? '1' : '0') } catch {}
 })
 
 // 视图切换联动侧边栏：历史视图的日志面板已在左侧，再显示侧边栏会挤占提交详情区，
@@ -2440,6 +2489,7 @@ onBeforeUnmount(() => {
     branchPanelRef,
     submodulePanelRef,
     showSubmodulePanel,
+    showTagsPanel,
     showInitRepoDialog,
     pendingInitPath,
     initing,
@@ -2465,9 +2515,6 @@ onBeforeUnmount(() => {
     autoRefreshPending,
     diffRequestSeq,
     diffLoadingTimer,
-    resizeStartY,
-    resizeStartFlex,
-    leftPanelHeight,
     centerStartY,
     centerStartFlex1,
     centerStartFlex2,
@@ -2552,6 +2599,7 @@ onBeforeUnmount(() => {
     handleCheckoutFastForward,
     handleCheckoutCancel,
     handleCheckoutRemote,
+    handleCheckoutTag,
     handlePull,
     handlePullStrategy,
     refreshConflictList,
@@ -2580,6 +2628,7 @@ onBeforeUnmount(() => {
     confirmDeleteProject,
     cancelDeleteProject,
     refreshAll,
+    refreshCommitsForRefs,
     loadFullBranches,
     isGitInternalPath,
     isNoiseDir,

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Commit, Branch, FileStatus, InitialData, RepositoryInfo, ScannedProject, FileTreeNode, FileDiff, ConflictFile, StashEntry, SubmoduleInfo } from '../types'
+import type { Commit, Branch, FileStatus, InitialData, RepositoryInfo, ScannedProject, FileTreeNode, FileDiff, ConflictFile, StashEntry, SubmoduleInfo, TagInfo, RemoteTagInfo } from '../types'
 
 /**
  * 首屏合并请求：一次 IPC 并发取回当前分支 / 分支列表 / 提交日志 / 变更文件快扫。
@@ -340,6 +340,43 @@ export async function syncSubmodules(repoPath: string, recursive = false, path?:
 /** 移除子模块：deinit + git rm，并清理 .git/modules 数据。 */
 export async function removeSubmodule(repoPath: string, path: string): Promise<void> {
   await invoke('remove_submodule', { repoPath, path })
+}
+
+// ===== 标签（tag）管理 =====
+
+/** 列出本地标签（只读引用库，不联网）。 */
+export async function listTags(repoPath: string): Promise<TagInfo[]> {
+  return await invoke<TagInfo[]>('list_tags', { repoPath })
+}
+
+/** 列出远端标签（git ls-remote，按需调用，可能受网络/认证影响）。 */
+export async function listRemoteTags(repoPath: string, remote: string): Promise<RemoteTagInfo[]> {
+  return await invoke<RemoteTagInfo[]>('list_remote_tags', { repoPath, remote })
+}
+
+/** 创建标签：message 为空 = 轻量标签，非空 = 附注标签；target 为空 = 当前 HEAD。 */
+export async function createTag(repoPath: string, tagName: string, message: string, target: string): Promise<void> {
+  await invoke('create_tag', { repoPath, tagName, message, target })
+}
+
+/** 删除本地标签。 */
+export async function deleteTag(repoPath: string, tagName: string): Promise<void> {
+  await invoke('delete_tag', { repoPath, tagName })
+}
+
+/** 推送标签到远端；deleteRemote=true 时从远端删除该标签。 */
+export async function pushTag(repoPath: string, remote: string, tagName: string, deleteRemote: boolean): Promise<void> {
+  await invoke('push_tag', { repoPath, remote, tagName, delete: deleteRemote })
+}
+
+/** 从远端拉取标签到本地（git fetch --tags <remote>）。 */
+export async function fetchTags(repoPath: string, remote: string): Promise<void> {
+  await invoke('fetch_tags', { repoPath, remote })
+}
+
+/** 检出标签（进入游离 HEAD）。 */
+export async function checkoutTag(repoPath: string, tagName: string): Promise<void> {
+  await invoke('checkout_tag', { repoPath, tagName })
 }
 
 // ===== 克隆仓库 =====

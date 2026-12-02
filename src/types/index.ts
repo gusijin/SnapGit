@@ -24,6 +24,26 @@ export interface Branch {
   behind: number
 }
 
+/** 本地 git 标签 */
+export interface TagInfo {
+  name: string
+  /** 指向提交的短 SHA（7 位） */
+  short_id: string
+  /** 指向提交的完整 SHA */
+  commit_id: string
+  /** 是否为附注标签（轻量标签为 false） */
+  annotated: boolean
+  /** 附注标签消息（轻量标签为空串） */
+  message: string
+}
+
+/** 远端 git 标签（git ls-remote --tags --refs 的结果） */
+export interface RemoteTagInfo {
+  name: string
+  commit_id: string
+  remote: string
+}
+
 export interface FileStatus {
   path: string
   status: string
