@@ -80,7 +80,7 @@ pub(crate) async fn list_tags(repo_path: String) -> Result<Vec<TagInfo>> {
             });
         }
 
-        tags.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        tags.sort_by_key(|a| a.name.to_lowercase());
         Ok(tags)
     })
     .await
@@ -135,7 +135,7 @@ pub(crate) async fn list_remote_tags(
                 remote: remote.clone(),
             });
         }
-        tags.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        tags.sort_by_key(|a| a.name.to_lowercase());
         Ok(tags)
     })
     .await
