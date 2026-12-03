@@ -58,7 +58,14 @@ pub(crate) struct RemoteDeleteCheck {
 #[derive(Debug, serde::Serialize, Clone)]
 pub(crate) struct FileStatus {
     pub(crate) path: String,
+    /// 兼容旧逻辑的主状态（XY 合并后的单一语义）。
+    /// 注意：MM 会被压成 modified，无法区分「暂存 + 未暂存」两部分。
     pub(crate) status: String,
+    /// 索引（X 位）语义：new/modified/deleted/renamed/typechange，空串表示没有暂存改动。
+    /// 未跟踪文件的 X 位是 '?'，这里同样为空串（它不是「已暂存」）。
+    pub(crate) staged_status: String,
+    /// 工作区（Y 位）语义：new/modified/deleted/renamed/typechange/conflict，空串表示工作区干净。
+    pub(crate) unstaged_status: String,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]

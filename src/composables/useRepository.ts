@@ -2,7 +2,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { useI18n } from 'vue-i18n'
 import {
-  getCommits, getBranches, getFileStatus, getInitialData, stageFiles, discardFile, commitChanges,
+  getCommits, getBranches, getFileStatus, getInitialData, stageFiles, unstageFiles, discardFile, commitChanges,
   checkoutBranch, pullBranch, pullWithStrategy, openRepository, initRepository, saveRecentRepository, openFolderDialog,
   scanProjects, getFileTree, getFileDiff, getCommitFiles,
   createBranch, mergeBranch, renameBranch, checkoutRemoteBranch, checkoutTag,
@@ -119,6 +119,9 @@ function stopDiffLoading() {
 
 // 提交文件查看模式
 const fileViewMode = ref<'working-tree' | 'commit'>('working-tree')
+// 当前差异来自暂存区（HEAD vs index）还是工作区（index vs 文件），
+// 由用户点击的是文件列表的「已暂存」还是「未暂存」分组决定。
+const selectedFileStaged = ref(false)
 const mainView = ref<'worktree' | 'log'>('worktree')
 const currentCommitId = ref<string>('')
 const commitFiles = ref<FileStatus[]>([])
@@ -755,9 +758,11 @@ async function loadRepoData(withFullBranches = false) {
         .then(() => getFileStatus(path, false))
         .then((full) => {
           if (!full || repoPath.value !== path) return
-          const prev = new Map(fileStatuses.value.map(f => [f.path, f.status]))
+          // 必须比对 XY 双位：MM → M_ 时主 status 仍是 modified，
+          // 只比 status 会让分区停留在旧状态
+          const prev = new Map(fileStatuses.value.map(f => [f.path, `${f.status}|${f.staged_status}|${f.unstaged_status}`]))
           const same = full.length === fileStatuses.value.length &&
-            full.every(s => prev.get(s.path) === s.status)
+            full.every(s => prev.get(s.path) === `${s.status}|${s.staged_status}|${s.unstaged_status}`)
           if (!same) fileStatuses.value = full
           perfMark(`变更文件全量就绪（${full.length} 个变更）`)
         })
@@ -881,6 +886,7 @@ async function loadProjectFileTree(projectPath: string) {
 async function handleSelectFileFromTree(filePath: string) {
   if (!repoPath.value) return
   selectedFiles.value = [filePath]
+  selectedFileStaged.value = false
   diffAutoScroll.value = true
   const seq = ++diffRequestSeq
   startDiffLoading()
@@ -899,16 +905,23 @@ async function handleSelectFileFromTree(filePath: string) {
   }
 }
 
-async function handleSelectFiles(paths: string[]) {
+async function handleSelectFiles(paths: string[], area: 'staged' | 'working' = 'working') {
   if (!repoPath.value) return
   selectedFiles.value = paths
+  // 提交历史视图没有暂存区概念，强制走工作区/提交差异
+  selectedFileStaged.value = fileViewMode.value === 'working-tree' && area === 'staged'
   diffAutoScroll.value = true
   // 显示第一个选中文件的差异
   if (paths.length > 0) {
     const seq = ++diffRequestSeq
     startDiffLoading()
     try {
-      const diff = await getFileDiff(repoPath.value, paths[0], fileViewMode.value === 'commit' ? currentCommitId.value : undefined)
+      const diff = await getFileDiff(
+        repoPath.value,
+        paths[0],
+        fileViewMode.value === 'commit' ? currentCommitId.value : undefined,
+        selectedFileStaged.value,
+      )
       if (seq === diffRequestSeq) {
         selectedFileDiff.value = diff
         stopDiffLoading()
@@ -936,12 +949,16 @@ async function handleOpenFile(file: FileStatus) {
     // 传入编辑窗口以支持「上一个/下一个文件」导航按钮。
     // 冲突窗口只收窄到「仍是冲突的文件」——IDEA 的合并窗口同样是冲突文件队列，
     // 混入普通修改文件会让上下一个跳到无需合并的文件上。
+    // 编辑窗口写的是工作区文件，队列里不能混入「只有暂存改动」的文件
     const filesList = isConflict
       ? displayedFiles.value
           .filter((f) => f.status === 'conflict' || f.status === 'unmerged')
           .map((f) => f.path)
-      : displayedFiles.value.map((f) => f.path)
+      : displayedFiles.value
+          .filter((f) => !f.staged_status || !!f.unstaged_status)
+          .map((f) => f.path)
     const currentIndex = filesList.indexOf(file.path)
+    selectedFileStaged.value = false
     await openEditWindow(repoPath.value, file.path, mode, filesList, currentIndex >= 0 ? currentIndex : undefined)
   } catch (e) {
     console.error('Open edit window error:', e)
@@ -990,6 +1007,7 @@ function exitLogView() {
   commitFiles.value = []
   selectedFiles.value = []
   selectedFileDiff.value = null
+  selectedFileStaged.value = false
 }
 
 async function handleStageFiles(paths: string[]) {
@@ -1001,8 +1019,26 @@ async function handleStageFiles(paths: string[]) {
       console.warn(`${skipped.length} 个文件已无内容可暂存，跳过:`, skipped)
     }
     await loadRepoData()
+    // 暂存完直接展示「即将提交的是什么」，否则用户点完暂存看不到任何反馈
+    await handleSelectFiles([paths[0]], 'staged')
   } catch (e) {
     console.error('Stage error:', e)
+  }
+}
+
+async function handleUnstageFiles(paths: string[]) {
+  if (!repoPath.value || paths.length === 0) return
+  try {
+    const skipped = await unstageFiles(repoPath.value, paths)
+    if (skipped.length > 0) {
+      console.warn(`${skipped.length} 个文件本就没有暂存改动，跳过:`, skipped)
+    }
+    await loadRepoData()
+    // 取消暂存后文件已不在暂存组，差异面板要回到工作区视角
+    await handleSelectFiles([paths[0]], 'working')
+  } catch (e) {
+    console.error('Unstage error:', e)
+    showToast(t('repository.unstageFailed', { error: String(e) }), 'error')
   }
 }
 
@@ -1093,8 +1129,11 @@ async function stageAndCommit(): Promise<boolean> {
     showToast(t('repository.filesVanished'), 'error')
     return false
   }
-  // 一次 IPC 批量暂存（committingFiles 为空时沿用「提交全部已暂存」旧逻辑）
-  const filesToStage = valid.length > 0 ? valid : committingFiles.value
+  // 已在暂存区的文件不再 git add：MM 状态下再 add 会把工作区的新改动一并塞进 index，
+  // 与用户在「已暂存」区看到的快照不一致（所见即所提交）。只 add 尚未暂存的那部分。
+  const stagedSet = new Set(fileStatuses.value.filter(f => !!f.staged_status).map(f => f.path))
+  const filesToStage = (valid.length > 0 ? valid : committingFiles.value)
+    .filter(p => !stagedSet.has(p))
   if (filesToStage.length > 0) {
     await stageFiles(repoPath.value!, filesToStage)
   }
@@ -2008,10 +2047,12 @@ async function refreshFileStatusesAuto() {
     // 内容比对（与返回顺序无关）：path→status 映射完全一致则不重写，
     // 避免 git status --porcelain 对 rename/conflict/untracked 的分组排序在不同
     // 调用间抖动，导致误判"变了"而整片重写 fileStatuses、引发重渲染与界面闪跳
-    const prevStatusMap = new Map(fileStatuses.value.map(f => [f.path, f.status]))
+    // 比对 XY 双位：暂存/取消暂存时主 status 可能不变（MM → M_），
+    // 只比 status 会导致分区不更新
+    const prevStatusMap = new Map(fileStatuses.value.map(f => [f.path, `${f.status}|${f.staged_status}|${f.unstaged_status}`]))
     const unchanged =
       statuses.length === fileStatuses.value.length &&
-      statuses.every(s => prevStatusMap.get(s.path) === s.status)
+      statuses.every(s => prevStatusMap.get(s.path) === `${s.status}|${s.staged_status}|${s.unstaged_status}`)
 
     if (!unchanged) {
       fileStatuses.value = statuses
@@ -2044,7 +2085,7 @@ async function refreshPrimaryDiff() {
   diffAutoScroll.value = false // 自动刷新：保持差异面板滚动位置不变
   const seq = ++diffRequestSeq
   try {
-    const diff = await getFileDiff(repoPath.value, path)
+    const diff = await getFileDiff(repoPath.value, path, undefined, selectedFileStaged.value)
     if (seq !== diffRequestSeq) return
     // 结构异常（如 Rust 端返回了不符合预期的 diff）直接保留旧 diff，
     // 避免把坏数据喂给 DiffViewer 触发渲染错误、进而因无 errorHandler 而整窗白屏
@@ -2441,6 +2482,7 @@ onBeforeUnmount(() => {
     switchingShown,
     selectedFiles,
     selectedFileDiff,
+    selectedFileStaged,
     primarySelectedFile,
     firstScreenReady,
     diffLoading,
@@ -2583,6 +2625,7 @@ onBeforeUnmount(() => {
     handleSelectCommit,
     exitLogView,
     handleStageFiles,
+    handleUnstageFiles,
     handleDiscardFiles,
     requestCommitFiles,
     handleCommitFromToolbar,

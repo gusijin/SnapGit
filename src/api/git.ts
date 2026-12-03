@@ -211,8 +211,16 @@ export async function getFileTree(repoPath: string): Promise<FileTreeNode[]> {
   return await invoke('get_file_tree', { repoPath })
 }
 
-export async function getFileDiff(repoPath: string, filePath: string, commitId?: string): Promise<FileDiff> {
-  return await invoke('get_file_diff', { repoPath, filePath, commitId: commitId ?? null })
+/**
+ * @param staged true = 暂存区视角（HEAD vs index），与 commitId 互斥。
+ */
+export async function getFileDiff(repoPath: string, filePath: string, commitId?: string, staged?: boolean): Promise<FileDiff> {
+  return await invoke('get_file_diff', { repoPath, filePath, commitId: commitId ?? null, staged: staged ?? false })
+}
+
+/** 取消暂存（保留工作区内容），返回被跳过的路径 */
+export async function unstageFiles(repoPath: string, filePaths: string[]): Promise<string[]> {
+  return await invoke('unstage_files', { repoPath, filePaths })
 }
 
 export async function getCommitFiles(repoPath: string, commitId: string): Promise<FileStatus[]> {

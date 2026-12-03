@@ -330,6 +330,21 @@ pub(crate) fn map_status(x: char, y: char) -> Option<&'static str> {
     }
 }
 
+// XY 单字符 → 暂存/未暂存各自的语义标签。
+// 空格、未跟踪的 '?'、冲突标记 'U' 都返回空串：冲突由调用方单独标为 "conflict"，
+// 未跟踪文件没有「已暂存」这一半，不能因为 X='?' 就把它塞进暂存区。
+pub(crate) fn status_char_label(c: char) -> String {
+    match c {
+        'A' | 'C' => "new",
+        'M' => "modified",
+        'D' => "deleted",
+        'R' => "renamed",
+        'T' => "typechange",
+        _ => "",
+    }
+    .to_string()
+}
+
 #[command]
 pub(crate) async fn get_file_status(
     repo_path: String,
@@ -377,9 +392,21 @@ pub(crate) async fn get_file_status(
             }
             // libgit2 的 path() 对重命名已返回新名称，等价于原 porcelain "old -> new" 取新名
             if let Some(status_str) = map_status(x, y) {
+                // 冲突文件统一归到「未暂存」区：它需要解决后才能暂存/提交，
+                // 塞进已暂存区会让用户以为可以直接提交。
+                let (staged_status, unstaged_status) = if is_conflict_status(x, y) {
+                    (String::new(), "conflict".to_string())
+                } else {
+                    (
+                        if x == '?' { String::new() } else { status_char_label(x) },
+                        status_char_label(y),
+                    )
+                };
                 file_statuses.push(FileStatus {
                     path,
                     status: status_str.to_string(),
+                    staged_status,
+                    unstaged_status,
                 });
             }
         }

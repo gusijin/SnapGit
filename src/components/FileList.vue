@@ -5,7 +5,7 @@ import type { FileStatus } from '../types'
 // 文件类型图标映射统一从共享工具引入（与仓库面板文件树共用一套，保证风格一致）
 import { getFileIcon } from '../utils/fileIcons'
 import {
-  CheckCircle2, Check, Plus, Trash2, RefreshCw, Files,
+  CheckCircle2, Check, Plus, Trash2, RefreshCw, Files, Undo2,
 } from 'lucide-vue-next'
 
 interface Props {
@@ -24,7 +24,11 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const emit = defineEmits(['select-files', 'stage-files', 'commit-files', 'discard-files', 'open-file', 'refresh', 'resolve-conflicts', 'abort-conflicts'])
+const emit = defineEmits(['select-files', 'stage-files', 'unstage-files', 'commit-files', 'discard-files', 'open-file', 'refresh', 'resolve-conflicts', 'abort-conflicts'])
+
+// 文件所属区域决定差异数据的来源：staged = HEAD vs index，working = index vs 工作区。
+// MM（暂存后又改了工作区）会同时出现在两个区，靠这个标记区分单击/右键作用于哪一半。
+type FileArea = 'staged' | 'working'
 const { t } = useI18n()
 
 const pendingClickTimer = ref<number | null>(null)
@@ -32,6 +36,7 @@ const PENDING_CLICK_DELAY = 200
 
 const fileListRef = ref<HTMLElement | null>(null)
 const rightClickFile = ref<FileStatus | null>(null)
+const rightClickArea = ref<FileArea>('working')
 const showContextMenu = ref(false)
 const contextMenuPos = ref({ x: 0, y: 0 })
 const lastSelectedIndex = ref(-1)
@@ -85,18 +90,18 @@ function isSelected(path: string): boolean {
   return props.selectedFiles.includes(path)
 }
 
-function scheduleSelectFile(file: FileStatus, event: MouseEvent) {
+function scheduleSelectFile(file: FileStatus, event: MouseEvent, area: FileArea) {
   if (pendingClickTimer.value !== null) {
     window.clearTimeout(pendingClickTimer.value)
     pendingClickTimer.value = null
   }
   pendingClickTimer.value = window.setTimeout(() => {
     pendingClickTimer.value = null
-    executeSelectFile(file, event)
+    executeSelectFile(file, event, area)
   }, PENDING_CLICK_DELAY)
 }
 
-function executeSelectFile(file: FileStatus, event: MouseEvent) {
+function executeSelectFile(file: FileStatus, event: MouseEvent, area: FileArea) {
   const files = sortedFiles.value
   const currentIndex = files.findIndex(f => f.path === file.path)
   const currentSelected = isSelected(file.path)
@@ -129,37 +134,40 @@ function executeSelectFile(file: FileStatus, event: MouseEvent) {
     lastSelectedIndex.value = currentIndex
   }
 
-  emit('select-files', newSelected)
+  emit('select-files', newSelected, area)
   fileListRef.value?.focus()
   closeContextMenu()
 }
 
-function handleOpenFile(file: FileStatus, event: MouseEvent) {
+function handleOpenFile(file: FileStatus, event: MouseEvent, area: FileArea) {
   // 双击时取消待处理的单击选择，避免先选中再取消的闪烁
   if (pendingClickTimer.value !== null) {
     window.clearTimeout(pendingClickTimer.value)
     pendingClickTimer.value = null
   }
   // 提交历史文件：仅单击查看差异，双击不打开编辑（降级为选中并显示差异）
-  // 变更文件（工作区）：双击才打开编辑窗口
+  // 工作区文件：未暂存区双击才打开编辑窗口。
+  // 已暂存区的「右侧」是 index 快照，编辑保存却会写回工作区，两者不是同一个东西；
+  // 单击已能查看暂存差异，要改内容先「取消暂存」。
   if (props.viewMode === 'working-tree') {
-    emit('open-file', file)
+    if (area === 'working') emit('open-file', file)
   } else {
-    executeSelectFile(file, event)
+    executeSelectFile(file, event, area)
   }
   closeContextMenu()
 }
 
-function handleRightClick(e: MouseEvent, file: FileStatus) {
+function handleRightClick(e: MouseEvent, file: FileStatus, area: FileArea) {
   e.preventDefault()
   // 阻止冒泡到根元素的空白右键处理（否则会覆盖成"无目标文件"菜单）
   e.stopPropagation()
   // Right-click on an unselected file: select only that file first
   if (!isSelected(file.path)) {
-    emit('select-files', [file.path])
+    emit('select-files', [file.path], area)
     lastSelectedIndex.value = sortedFiles.value.findIndex(f => f.path === file.path)
   }
   rightClickFile.value = file
+  rightClickArea.value = area
   showContextMenu.value = true
   contextMenuPos.value = { x: e.clientX, y: e.clientY }
 }
@@ -187,6 +195,11 @@ function handleStage() {
   closeContextMenu()
 }
 
+function handleUnstage() {
+  emit('unstage-files', props.selectedFiles)
+  closeContextMenu()
+}
+
 function handleCommitFile() {
   // 存在未解决冲突时禁止提交（提交守卫由「变更文件」面板内冲突条统一处理）
   if (hasConflicts.value) return
@@ -207,6 +220,24 @@ const sortedFiles = computed(() => {
     return nameA.localeCompare(nameB)
   })
 })
+
+// 工作区分两组：已暂存（index 快照）与未暂存（工作区）。
+// MM（暂存后又改了工作区）两边都要出现 —— 两个半区各有自己的差异，不能只显示一个。
+// 冲突文件 staged_status 为空、unstaged_status='conflict'，自然留在未暂存区。
+const fileGroups = computed<{ key: FileArea; files: FileStatus[] }[]>(() => {
+  if (props.viewMode !== 'working-tree') return []
+  const staged = sortedFiles.value.filter(f => !!f.staged_status)
+  const unstaged = sortedFiles.value.filter(f => !f.staged_status || !!f.unstaged_status)
+  const groups: { key: FileArea; files: FileStatus[] }[] = []
+  if (staged.length > 0) groups.push({ key: 'staged', files: staged })
+  if (unstaged.length > 0) groups.push({ key: 'working', files: unstaged })
+  return groups
+})
+
+/** 分组内显示的状态：已暂存区看 X 位，未暂存区看 Y 位（未跟踪/冲突用主状态兜底） */
+function displayStatus(file: FileStatus, area: FileArea): string {
+  return area === 'staged' ? file.staged_status : (file.unstaged_status || file.status)
+}
 
 function selectAllFiles() {
   if (sortedFiles.value.length === 0) return
@@ -258,26 +289,61 @@ const hasConflicts = computed(() => conflictCount.value > 0)
     </div>
 
     <div v-else class="file-list-content">
-      <div
-        v-for="file in sortedFiles"
-        :key="file.path"
-        :data-path="file.path"
-        class="file-item"
-        :class="{ selected: isSelected(file.path), conflict: file.status === 'conflict' || file.status === 'unmerged' }"
-        @click="scheduleSelectFile(file, $event)"
-        @dblclick="handleOpenFile(file, $event)"
-        @contextmenu="handleRightClick($event, file)"
-      >
-        <component :is="getFileIcon(getFileName(file.path))" :size="16" class="file-icon" />
-        <div class="file-info">
-          <span class="file-name">{{ getFileName(file.path) }}</span>
-          <span :style="{ color: getStatusInfo(file.status).color }" class="file-status">
-          <template v-if="getStatusInfo(file.status).textKey">{{ t(getStatusInfo(file.status).textKey!) }}</template>
-          <template v-else>{{ file.status }}</template>
-        </span>
-          <span class="file-path">{{ getFilePathDir(file.path) }}</span>
+      <!-- 工作区视图：已暂存 / 未暂存 两组，各自展示 XY 位中属于自己的那一半 -->
+      <template v-if="viewMode === 'working-tree'">
+        <section v-for="group in fileGroups" :key="group.key" class="file-group">
+          <div class="group-header">
+            <span class="group-dot" :class="group.key"></span>
+            <span class="group-title">{{ group.key === 'staged' ? t('fileList.stagedGroup') : t('fileList.unstagedGroup') }}</span>
+            <span class="group-count">{{ group.files.length }}</span>
+          </div>
+          <div
+            v-for="file in group.files"
+            :key="group.key + ':' + file.path"
+            :data-path="file.path"
+            :data-area="group.key"
+            class="file-item"
+            :class="{ selected: isSelected(file.path), conflict: displayStatus(file, group.key) === 'conflict' }"
+            @click="scheduleSelectFile(file, $event, group.key)"
+            @dblclick="handleOpenFile(file, $event, group.key)"
+            @contextmenu="handleRightClick($event, file, group.key)"
+          >
+            <component :is="getFileIcon(getFileName(file.path))" :size="16" class="file-icon" />
+            <div class="file-info">
+              <span class="file-name">{{ getFileName(file.path) }}</span>
+              <span :style="{ color: getStatusInfo(displayStatus(file, group.key)).color }" class="file-status">
+                <template v-if="getStatusInfo(displayStatus(file, group.key)).textKey">{{ t(getStatusInfo(displayStatus(file, group.key)).textKey!) }}</template>
+                <template v-else>{{ displayStatus(file, group.key) }}</template>
+              </span>
+              <span class="file-path">{{ getFilePathDir(file.path) }}</span>
+            </div>
+          </div>
+        </section>
+      </template>
+
+      <!-- 提交历史视图：不分组，沿用原有列表 -->
+      <template v-else>
+        <div
+          v-for="file in sortedFiles"
+          :key="file.path"
+          :data-path="file.path"
+          class="file-item"
+          :class="{ selected: isSelected(file.path), conflict: file.status === 'conflict' || file.status === 'unmerged' }"
+          @click="scheduleSelectFile(file, $event, 'working')"
+          @dblclick="handleOpenFile(file, $event, 'working')"
+          @contextmenu="handleRightClick($event, file, 'working')"
+        >
+          <component :is="getFileIcon(getFileName(file.path))" :size="16" class="file-icon" />
+          <div class="file-info">
+            <span class="file-name">{{ getFileName(file.path) }}</span>
+            <span :style="{ color: getStatusInfo(file.status).color }" class="file-status">
+              <template v-if="getStatusInfo(file.status).textKey">{{ t(getStatusInfo(file.status).textKey!) }}</template>
+              <template v-else>{{ file.status }}</template>
+            </span>
+            <span class="file-path">{{ getFilePathDir(file.path) }}</span>
+          </div>
         </div>
-      </div>
+      </template>
     </div>
 
     <!-- 面板内冲突解决条：拉取产生合并/变基冲突时显示，替代原先的弹窗。
@@ -320,22 +386,30 @@ const hasConflicts = computed(() => conflictCount.value > 0)
         :style="{ left: contextMenuPos.x + 'px', top: contextMenuPos.y + 'px' }"
         @click.stop
       >
-        <div :class="['menu-item', { disabled: hasConflicts }]" @click="handleCommitFile" v-if="rightClickFile && viewMode === 'working-tree'">
-          <Check :size="14" class="menu-icon" />
-          <span v-if="isMultiSelected">{{ t('fileList.commitSelected') }}</span>
-          <span v-else>{{ t('fileList.commitThis') }}</span>
-        </div>
-        <div class="menu-item" @click="handleStage" v-if="rightClickFile && viewMode === 'working-tree'">
-          <Plus :size="14" class="menu-icon" />
-          <span v-if="isMultiSelected">{{ t('fileList.stageSelected') }}</span>
-          <span v-else>{{ t('fileList.stageThis') }}</span>
-        </div>
-        <div class="menu-item danger" @click="handleDiscard" v-if="rightClickFile && viewMode === 'working-tree'">
-          <Trash2 :size="14" class="menu-icon" />
-          <span v-if="isMultiSelected">{{ t('fileList.discardSelected') }}</span>
-          <span v-else>{{ t('fileList.discardThis') }}</span>
-        </div>
-        <div v-if="rightClickFile && viewMode === 'working-tree'" class="menu-divider"></div>
+        <template v-if="rightClickFile && viewMode === 'working-tree'">
+          <div :class="['menu-item', { disabled: hasConflicts }]" @click="handleCommitFile">
+            <Check :size="14" class="menu-icon" />
+            <span v-if="isMultiSelected">{{ t('fileList.commitSelected') }}</span>
+            <span v-else>{{ t('fileList.commitThis') }}</span>
+          </div>
+          <!-- 按右键所在分区决定暂存还是取消暂存：已暂存文件再 git add 会把工作区新改动带进 index -->
+          <div v-if="rightClickArea === 'working'" class="menu-item" @click="handleStage">
+            <Plus :size="14" class="menu-icon" />
+            <span v-if="isMultiSelected">{{ t('fileList.stageSelected') }}</span>
+            <span v-else>{{ t('fileList.stageThis') }}</span>
+          </div>
+          <div v-else class="menu-item" @click="handleUnstage">
+            <Undo2 :size="14" class="menu-icon" />
+            <span v-if="isMultiSelected">{{ t('fileList.unstageSelected') }}</span>
+            <span v-else>{{ t('fileList.unstageThis') }}</span>
+          </div>
+          <div v-if="rightClickArea === 'working'" class="menu-item danger" @click="handleDiscard">
+            <Trash2 :size="14" class="menu-icon" />
+            <span v-if="isMultiSelected">{{ t('fileList.discardSelected') }}</span>
+            <span v-else>{{ t('fileList.discardThis') }}</span>
+          </div>
+          <div class="menu-divider"></div>
+        </template>
         <div class="menu-item" @click="handleRefresh">
           <RefreshCw :size="14" class="menu-icon" />
           <span>{{ t('fileList.refresh') }}</span>
@@ -405,6 +479,60 @@ const hasConflicts = computed(() => conflictCount.value > 0)
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+
+/* 已暂存 / 未暂存 分组标题 */
+.file-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-group + .file-group {
+  border-top: 1px solid var(--border-color);
+}
+
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background-color: var(--bg-toolbar);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.group-dot.staged {
+  background-color: var(--color-add);
+}
+
+.group-dot.working {
+  background-color: var(--color-mod);
+}
+
+.group-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-count {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background-color: var(--bg-tertiary);
+  color: var(--text-tertiary);
 }
 
 .file-item {

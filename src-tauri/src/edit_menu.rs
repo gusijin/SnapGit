@@ -153,6 +153,9 @@ pub(crate) fn get_commit_files(repo_path: String, commit_id: String) -> Result<V
                     file_statuses.push(FileStatus {
                         path: name.to_string(),
                         status: "new".to_string(),
+                        // 提交文件视图只用于查看历史差异，不存在暂存区语义
+                        staged_status: String::new(),
+                        unstaged_status: String::new(),
                     });
                 }
             }
@@ -190,6 +193,9 @@ pub(crate) fn get_commit_files(repo_path: String, commit_id: String) -> Result<V
             file_statuses.push(FileStatus {
                 path,
                 status: status_str.to_string(),
+                // 提交文件视图只用于查看历史差异，不存在暂存区语义
+                staged_status: String::new(),
+                unstaged_status: String::new(),
             });
         }
     }

@@ -24,6 +24,7 @@ defineProps<{
   pullConflictActive: boolean
   pullStrategy: 'merge' | 'rebase'
   selectedFileDiff: FileDiff | null
+  selectedFileStaged: boolean
   primarySelectedFile: string | null
   diffLoading: boolean
   fileViewMode: 'working-tree' | 'commit'
@@ -35,8 +36,9 @@ const emit = defineEmits<{
   (eventName: 'resize-center', event: MouseEvent, target: 'file-diff' | 'diff-log'): void
   (eventName: 'resize-log-view', event: MouseEvent): void
   (eventName: 'resize-log-detail', event: MouseEvent): void
-  (event: 'select-files', paths: string[]): void
+  (event: 'select-files', paths: string[], area: 'staged' | 'working'): void
   (event: 'stage-files', paths: string[]): void
+  (event: 'unstage-files', paths: string[]): void
   (event: 'commit-files', paths: string[]): void
   (event: 'discard-files', paths: string[]): void
   (event: 'open-file', file: FileStatus): void
@@ -52,6 +54,7 @@ const emit = defineEmits<{
 }>()
 
 const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
+const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('select-files', paths, area)
 </script>
 
 <template>
@@ -67,8 +70,9 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
               :loading="fileStatusLoading"
               :conflict-active="pullConflictActive"
               :pull-strategy="pullStrategy"
-              @select-files="emit('select-files', $event)"
+              @select-files="onSelectFiles"
               @stage-files="emit('stage-files', $event)"
+              @unstage-files="emit('unstage-files', $event)"
               @commit-files="emit('commit-files', $event)"
               @discard-files="emit('discard-files', $event)"
               @open-file="emit('open-file', $event)"
@@ -87,6 +91,7 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
               :loading="diffLoading"
               :view-mode="fileViewMode"
               :auto-scroll="diffAutoScroll"
+              :staged="selectedFileStaged"
             />
           </div>
           <!-- 拖拉分隔条 -->
@@ -140,7 +145,7 @@ const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
                   :files="commitFiles"
                   :selected-files="selectedFiles"
                   view-mode="commit"
-                  @select-files="emit('select-files', $event)"
+                  @select-files="onSelectFiles"
                   @open-file="emit('open-file', $event)"
                   @refresh="emit('refresh')"
                 />

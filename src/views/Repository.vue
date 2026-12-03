@@ -35,7 +35,7 @@ const AddRemoteDialog = defineAsyncComponent(() => import('../components/AddRemo
 const {
   isMacOS, repoPath, currentBranch, commits, loadingMoreCommits, noMoreCommits, branches, branchListReady,
   fileStatuses, fileStatusLoading, stashes, upstreamBranch, remoteUrl, lastPullTime, scannedProjects,
-  isScanning, fileTrees, loadingFileTree, switchingPath, switchingShown, selectedFiles, selectedFileDiff,
+  isScanning, fileTrees, loadingFileTree, switchingPath, switchingShown, selectedFiles, selectedFileDiff, selectedFileStaged,
   primarySelectedFile, firstScreenReady, diffLoading, diffAutoScroll, fileViewMode, mainView, currentCommitId,
   commitFiles, displayedFiles, workingTreeCounts, repoName, leftPanelWidth, branchPanelFlex, fileListFlex,
   diffAreaFlex, logAreaFlex, logPaneFlex, logDetailFlex, leftPanelCollapsed, logCollapsed, showCommitDialog,
@@ -52,7 +52,7 @@ const {
   handleSelectFileFromTree, handleCheckoutFastForward, handleCheckoutForce, handleCheckoutCancel, handleCreateBranch,
   handleMergeBranch, handleRenameBranch, handleDeleteBranch, handleDeleteRemoteBranch, handlePushBranch,
   handleCheckoutRemote, handleCheckoutTag, handleStashApply, handleStashDrop, onSubmoduleChanged, openSubmodule, handleSelectFiles,
-  handleStageFiles, requestCommitFiles, handleDiscardFiles, handleOpenFile, finishPullResolve, abortPullResolve,
+  handleStageFiles, handleUnstageFiles, requestCommitFiles, handleDiscardFiles, handleOpenFile, finishPullResolve, abortPullResolve,
   loadMoreCommits, handleSelectCommit, openCommitHistory, exitLogView, startResizeCenter, startResizeLogView,
   startResizeLogDetail, startResizeBranchPanel, startResizeLeftPanel, cancelCommit, handleCommitAndPush, handleCommit,
   cancelDeleteProject, confirmDeleteProject, confirmInitRepo, openAddRemoteDialog, handlePullStrategy, onRemoteAdded,
@@ -243,6 +243,7 @@ onMounted(() => {
       :pull-conflict-active="pullConflictActive"
       :pull-strategy="pendingPullStrategy"
       :selected-file-diff="selectedFileDiff"
+      :selected-file-staged="selectedFileStaged"
       :primary-selected-file="primarySelectedFile"
       :diff-loading="diffLoading"
       :file-view-mode="fileViewMode"
@@ -253,6 +254,7 @@ onMounted(() => {
       @resize-log-detail="startResizeLogDetail"
       @select-files="handleSelectFiles"
       @stage-files="handleStageFiles"
+      @unstage-files="handleUnstageFiles"
       @commit-files="requestCommitFiles"
       @discard-files="handleDiscardFiles"
       @open-file="handleOpenFile"

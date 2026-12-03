@@ -46,7 +46,12 @@ export interface RemoteTagInfo {
 
 export interface FileStatus {
   path: string
+  /** XY 合并后的主状态，兼容旧逻辑；MM 会被压成 modified */
   status: string
+  /** 索引（X 位）语义，空串表示没有暂存改动；未跟踪文件的 '?' 也是空串 */
+  staged_status: string
+  /** 工作区（Y 位）语义，空串表示工作区干净；冲突文件为 'conflict' */
+  unstaged_status: string
 }
 
 // 首屏合并数据：一次 IPC 返回，单项失败为 null（前端按空值填充）

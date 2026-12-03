@@ -144,6 +144,8 @@ fn main() {
             get_file_status,
             stage_file,
             stage_files,
+            unstage_file,
+            unstage_files,
             discard_file,
             commit,
             push,

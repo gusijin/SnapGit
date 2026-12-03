@@ -81,6 +81,91 @@ pub(crate) async fn stage_files(repo_path: String, file_paths: Vec<String>) -> R
     .map_err(|e| format!("暂存文件失败: {}", e))?
 }
 
+/// 取消暂存单个路径（保留工作区内容），等价 `git restore --staged -- <path>`。
+/// 优先用 `git reset -q HEAD -- <path>` 兼容老版本 git；首次提交前（无 HEAD）
+/// 退回 `git rm --cached -q -- <path>`。
+pub(crate) fn unstage_one_path(repo_path: &str, file_path: &str) -> Result<bool> {
+    let _safe_path = resolve_repo_relative_path(repo_path, file_path)?;
+    let has_head = git_command()
+        .arg("-C")
+        .arg(repo_path)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let output = if has_head {
+        git_command()
+            .arg("-C")
+            .arg(repo_path)
+            .arg("reset")
+            .arg("-q")
+            .arg("HEAD")
+            .arg("--")
+            .arg(file_path)
+            .output()
+    } else {
+        git_command()
+            .arg("-C")
+            .arg(repo_path)
+            .arg("rm")
+            .arg("--cached")
+            .arg("-q")
+            .arg("--")
+            .arg(file_path)
+            .output()
+    }
+    .map_err(|e| format!("无法执行取消暂存命令: {}", e))?;
+
+    if output.status.success() {
+        return Ok(true);
+    }
+    let msg = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    // 路径本来就没暂存，视为「无事可做」，不让一个幽灵路径中断整批操作
+    if msg.contains("did not match any files") || msg.contains("pathspec") {
+        return Ok(false);
+    }
+    Err(if msg.trim().is_empty() {
+        "取消暂存失败".to_string()
+    } else {
+        msg
+    })
+}
+
+#[command]
+pub(crate) async fn unstage_file(repo_path: String, file_path: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = git_write_guard();
+        unstage_one_path(&repo_path, &file_path).map(|_| ())
+    })
+    .await
+    .map_err(|e| format!("取消暂存失败: {}", e))?
+}
+
+/// 批量取消暂存：一次写锁、一次 IPC，返回被跳过的路径。
+#[command]
+pub(crate) async fn unstage_files(
+    repo_path: String,
+    file_paths: Vec<String>,
+) -> Result<Vec<String>> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = git_write_guard();
+        let mut skipped = Vec::new();
+        for file_path in &file_paths {
+            if !unstage_one_path(&repo_path, file_path)? {
+                skipped.push(file_path.clone());
+            }
+        }
+        Ok(skipped)
+    })
+    .await
+    .map_err(|e| format!("取消暂存失败: {}", e))?
+}
+
 #[command]
 pub(crate) async fn discard_file(repo_path: String, file_path: String) -> Result<()> {
     tokio::task::spawn_blocking(move || {

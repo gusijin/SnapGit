@@ -407,25 +407,28 @@ pub(crate) fn file_content_from_tree(
     match tree.get_path(Path::new(file_path)) {
         Ok(entry) => repo
             .find_blob(entry.id())
-            .map(|blob| {
-                let content = blob.content();
-                let eol = detect_eol(content);
-                // blob.is_binary() 用的是 git 自带启发式，与 is_binary_bytes 一致
-                if blob.is_binary() {
-                    return (Vec::new(), true, eol);
-                }
-                (
-                    String::from_utf8_lossy(content)
-                        .lines()
-                        .map(|l| l.to_string())
-                        .collect(),
-                    false,
-                    eol,
-                )
-            })
+            .map(|blob| blob_lines(&blob))
             .unwrap_or((Vec::new(), false, None)),
         Err(_) => (Vec::new(), false, None),
     }
+}
+
+/// 从 blob 读行 + 二进制/EOL 判定，供 tree 版本与 index(stage 0) 版本共用。
+pub(crate) fn blob_lines(blob: &git2::Blob) -> (Vec<String>, bool, Option<String>) {
+    let content = blob.content();
+    let eol = detect_eol(content);
+    // blob.is_binary() 用的是 git 自带启发式，与 is_binary_bytes 一致
+    if blob.is_binary() {
+        return (Vec::new(), true, eol);
+    }
+    (
+        String::from_utf8_lossy(content)
+            .lines()
+            .map(|l| l.to_string())
+            .collect(),
+        false,
+        eol,
+    )
 }
 
 #[command]
@@ -433,6 +436,7 @@ pub(crate) async fn get_file_diff(
     repo_path: String,
     file_path: String,
     commit_id: Option<String>,
+    staged: Option<bool>,
 ) -> Result<FileDiff> {
     tokio::task::spawn_blocking(move || {
         let _guard = git_read_guard();
@@ -440,7 +444,32 @@ pub(crate) async fn get_file_diff(
         let repo = open_repo(&repo_path)?;
 
         let (old_content, new_content, is_binary, eol_actual, eol_expected) =
-            if let Some(cid) = commit_id {
+            if staged.unwrap_or(false) && commit_id.is_none() {
+                // 暂存区模式：HEAD tree vs index stage 0，等价 `git diff --cached`。
+                // 直接读 index 条目，不调用 write_tree()：仓库里若有其他文件的冲突项
+                //（stage 1/2/3），write_tree() 会整体失败，而当前文件可能根本没冲突。
+                let (old_content, old_bin) = match repo.head() {
+                    Ok(head) => {
+                        let head_tree = head.peel_to_tree().map_err(|e| e.to_string())?;
+                        let (lines, bin, _) = file_content_from_tree(&repo, &head_tree, &file_path);
+                        (lines, bin)
+                    }
+                    // 未出生的仓库（首次提交前）：所有暂存文件都是新增
+                    Err(_) => (Vec::new(), false),
+                };
+                let index = repo.index().map_err(|e| e.to_string())?;
+                let (new_content, new_bin, new_eol) =
+                    match index.get_path(Path::new(&file_path), 0) {
+                        Some(entry) => repo
+                            .find_blob(entry.id)
+                            .map(|blob| blob_lines(&blob))
+                            .unwrap_or((Vec::new(), false, None)),
+                        // index 里没有 stage 0 = 已暂存删除
+                        None => (Vec::new(), false, None),
+                    };
+                // 暂存内容是已经过 git 行尾规范化的版本，不做 EOL 提示
+                (old_content, new_content, old_bin || new_bin, new_eol, None)
+            } else if let Some(cid) = commit_id {
                 // 提交历史模式：显示该提交相对父提交的修改对比
                 let oid = git2::Oid::from_str(&cid).map_err(|e| e.to_string())?;
                 let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;

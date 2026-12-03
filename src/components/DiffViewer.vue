@@ -15,6 +15,8 @@ interface Props {
   loading?: boolean
   viewMode?: 'working-tree' | 'commit'
   autoScroll?: boolean
+  // 当前差异来自 index（HEAD vs 暂存区）还是工作区；仅影响标题文案
+  staged?: boolean
 }
 
 const props = defineProps<Props>()
@@ -554,7 +556,7 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
         <div class="header-divider"></div>
         <div class="header-side">
           <Pencil :size="12" class="side-icon" />
-          <span class="header-title">{{ viewMode === 'commit' ? t('diffViewer.newThisCommit') : t('diffViewer.newWorkingTree') }}</span>
+          <span class="header-title">{{ viewMode === 'commit' ? t('diffViewer.newThisCommit') : (staged ? t('diffViewer.newStaged') : t('diffViewer.newWorkingTree')) }}</span>
         </div>
       </div>
 
