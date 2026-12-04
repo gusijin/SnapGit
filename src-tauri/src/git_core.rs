@@ -137,6 +137,93 @@ pub(crate) fn return_repo(repo_path: &str, repo: git2::Repository) {
     cache.insert(repo_path.to_string(), repo);
 }
 
+/// 写命令成功后立即使状态缓存与仓库实例缓存失效，避免 800ms 内读到旧 index/refs。
+/// 调用方应持有写 guard，或确保没有其他后端 Git 操作并发。
+pub(crate) fn invalidate_repo_caches(repo_path: &str) {
+    STATUS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(repo_path);
+    REPO_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(repo_path);
+}
+
+/// 执行 Git 命令并返回原始 Output；失败时拼接 stderr/stdout。
+pub(crate) fn run_git_output(
+    repo_path: &str,
+    args: &[&str],
+    context: &str,
+) -> Result<std::process::Output> {
+    let output = git_command()
+        .arg("-C")
+        .arg(repo_path)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{}: {}", context, e))?;
+    if output.status.success() {
+        return Ok(output);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let msg = format!("{}{}", stderr, stdout);
+    Err(if msg.trim().is_empty() {
+        context.to_string()
+    } else {
+        format!("{}: {}", context, msg.trim())
+    })
+}
+
+/// 通过 stdin 向 Git 传递 patch 等二进制内容，避免临时文件与 shell 转义。
+pub(crate) fn run_git_with_stdin(
+    repo_path: &str,
+    args: &[&str],
+    input: &[u8],
+    context: &str,
+) -> Result<std::process::Output> {
+    let mut child = git_command()
+        .arg("-C")
+        .arg(repo_path)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {}", context, e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input)
+            .map_err(|e| format!("{}: 写入 stdin 失败: {}", context, e))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("{}: 等待 Git 退出失败: {}", context, e))?;
+    if output.status.success() {
+        return Ok(output);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let msg = format!("{}{}", stderr, stdout);
+    Err(if msg.trim().is_empty() {
+        context.to_string()
+    } else {
+        format!("{}: {}", context, msg.trim())
+    })
+}
+
+/// 把分支名、tag、短 SHA 等 revision 统一解析为完整提交 ID。
+pub(crate) fn resolve_commit_id(repo: &Repository, revision: &str) -> Result<git2::Oid> {
+    let revision = revision.trim();
+    if revision.is_empty() || revision.starts_with('-') {
+        return Err("无效的提交标识".to_string());
+    }
+    repo.revparse_single(revision)
+        .and_then(|obj| obj.peel_to_commit())
+        .map(|commit| commit.id())
+        .map_err(|e| format!("无法解析提交 {}: {}", revision, e))
+}
+
 /// 构造 git CLI 子进程命令（可指定可执行文件路径）。
 /// Windows 上设置 CREATE_NO_WINDOW (0x08000000)，避免主程序（GUI 子系统、无控制台）
 /// spawn 控制台子进程 git.exe 时被系统分配一个 conhost 窗口并闪烁/停留。

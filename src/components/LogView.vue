@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Search, X, GitCommitVertical, GitBranch, Tag, Plus, History, ArrowLeft, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { Search, X, GitCommitVertical, GitBranch, Tag, Plus, History, ArrowLeft, ChevronDown, ChevronRight, Cherry, Undo2, RotateCcw } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -37,6 +37,9 @@ const emit = defineEmits<{
   (e: 'load-more'): void
   (e: 'toast', payload: { message: string; type: 'success' | 'error' }): void
   (e: 'tag-created'): void
+  (e: 'revert-commit', commitId: string): void
+  (e: 'cherry-pick-commit', commitId: string): void
+  (e: 'reset-to-commit', commitId: string): void
 }>()
 const { t } = useI18n()
 
@@ -187,6 +190,10 @@ function handleSelect(id: string) {
 
 // ===== 提交行右键：为该提交创建标签 =====
 const contextMenu = reactive({ visible: false, x: 0, y: 0, commitId: '' })
+// 合并提交的 cherry-pick / revert 必须显式指定 -m 主线，当前入口不提供该选择。
+const contextMenuIsMerge = computed(() =>
+  (props.commits.find(commit => commit.id === contextMenu.commitId)?.parents?.length ?? 0) > 1,
+)
 const showCreate = ref(false)
 const newTagName = ref('')
 const newTagMessage = ref('')
@@ -197,8 +204,8 @@ function openContextMenu(e: MouseEvent, commit: Commit) {
   e.stopPropagation()
   if (!props.repoPath) return
   contextMenu.commitId = commit.id
-  contextMenu.x = Math.min(e.clientX, window.innerWidth - 190)
-  contextMenu.y = Math.min(e.clientY, window.innerHeight - 100)
+  contextMenu.x = Math.min(e.clientX, window.innerWidth - 220)
+  contextMenu.y = Math.min(e.clientY, window.innerHeight - 180)
   contextMenu.visible = true
   document.addEventListener('mousedown', closeMenuOutside)
   document.addEventListener('keydown', onMenuKey)
@@ -221,6 +228,15 @@ function onMenuKey(e: KeyboardEvent) {
 
 function onDocScroll() {
   if (contextMenu.visible) closeMenu()
+}
+
+function emitCommitAction(event: 'revert-commit' | 'cherry-pick-commit' | 'reset-to-commit') {
+  const commitId = contextMenu.commitId
+  closeMenu()
+  if (!commitId) return
+  if (event === 'revert-commit') emit('revert-commit', commitId)
+  else if (event === 'cherry-pick-commit') emit('cherry-pick-commit', commitId)
+  else emit('reset-to-commit', commitId)
 }
 
 function openCreateDialog() {
@@ -465,6 +481,16 @@ onBeforeUnmount(() => {
         <button class="menu-item" @click="openCreateDialog">
           <Tag :size="14" class="menu-icon" /> {{ t('logView.createTag') }}
         </button>
+        <div class="menu-separator"></div>
+        <button v-if="!contextMenuIsMerge" class="menu-item" @click="emitCommitAction('cherry-pick-commit')">
+          <Cherry :size="14" class="menu-icon" /> {{ t('logView.cherryPick') }}
+        </button>
+        <button v-if="!contextMenuIsMerge" class="menu-item" @click="emitCommitAction('revert-commit')">
+          <Undo2 :size="14" class="menu-icon" /> {{ t('logView.revert') }}
+        </button>
+        <button class="menu-item" @click="emitCommitAction('reset-to-commit')">
+          <RotateCcw :size="14" class="menu-icon" /> {{ t('logView.resetToCommit') }}
+        </button>
       </div>
     </Teleport>
 
@@ -540,6 +566,12 @@ onBeforeUnmount(() => {
 .menu-icon {
   flex-shrink: 0;
   color: var(--text-tertiary);
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  background-color: var(--border-color);
 }
 
 .log-viewer {

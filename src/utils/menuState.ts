@@ -5,7 +5,7 @@ export const MENU_LABEL_KEYS = [
   'file', 'edit', 'view', 'repository', 'branch', 'help',
   'openRepo', 'cloneRepo', 'quit', 'config',
   'undo', 'redo', 'cut', 'copy', 'paste', 'selectAll',
-  'commit', 'push', 'pull', 'refresh', 'newBranch', 'checkoutBranch',
+  'commit', 'amend', 'push', 'pull', 'refresh', 'newBranch', 'checkoutBranch', 'reset',
   'worktreeView', 'logView', 'logPanel', 'submodules', 'tags', 'sidebar', 'darkTheme', 'aboutSnapGit',
 ] as const
 

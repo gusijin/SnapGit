@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Commit, Branch, FileStatus, InitialData, RepositoryInfo, ScannedProject, FileTreeNode, FileDiff, ConflictFile, StashEntry, SubmoduleInfo, TagInfo, RemoteTagInfo } from '../types'
+import type { Commit, Branch, FileStatus, InitialData, RepositoryInfo, ScannedProject, FileTreeNode, FileDiff, FileHunkSnapshot, OperationState, ResetMode, ConflictFile, StashEntry, SubmoduleInfo, TagInfo, RemoteTagInfo } from '../types'
 
 /**
  * 首屏合并请求：一次 IPC 并发取回当前分支 / 分支列表 / 提交日志 / 变更文件快扫。
@@ -76,12 +76,55 @@ export async function stageFiles(repoPath: string, filePaths: string[]): Promise
   return await invoke('stage_files', { repoPath, filePaths })
 }
 
+export async function getFileHunks(repoPath: string, filePath: string, staged: boolean): Promise<FileHunkSnapshot> {
+  return await invoke('get_file_hunks', { repoPath, filePath, staged })
+}
+
+export async function applyHunks(
+  repoPath: string,
+  filePath: string,
+  staged: boolean,
+  direction: 'stage' | 'unstage',
+  headers: string[],
+  expectedFingerprint: string,
+): Promise<void> {
+  await invoke('apply_hunks', { repoPath, filePath, staged, direction, headers, expectedFingerprint })
+}
+
 export async function discardFile(repoPath: string, filePath: string): Promise<void> {
   await invoke('discard_file', { repoPath, filePath })
 }
 
 export async function commitChanges(repoPath: string, message: string): Promise<string> {
   return await invoke('commit', { repoPath, message })
+}
+
+export async function amendCommit(repoPath: string, message?: string): Promise<string> {
+  return await invoke('amend_commit', { repoPath, message })
+}
+
+export async function resetRepository(repoPath: string, target: string, mode: ResetMode): Promise<void> {
+  await invoke('reset_repository', { repoPath, target, mode })
+}
+
+export async function cherryPickCommit(repoPath: string, commitId: string): Promise<OperationState> {
+  return await invoke('cherry_pick_commit', { repoPath, commitId })
+}
+
+export async function revertCommit(repoPath: string, commitId: string): Promise<OperationState> {
+  return await invoke('revert_commit', { repoPath, commitId })
+}
+
+export async function getOperationState(repoPath: string): Promise<OperationState> {
+  return await invoke('get_operation_state', { repoPath })
+}
+
+export async function continueOperation(repoPath: string): Promise<OperationState> {
+  return await invoke('continue_operation', { repoPath })
+}
+
+export async function abortOperation(repoPath: string): Promise<OperationState> {
+  return await invoke('abort_operation', { repoPath })
 }
 
 export async function pushChanges(repoPath: string, remote: string, localBranch: string, remoteBranch: string): Promise<void> {
@@ -316,6 +359,14 @@ export async function stashApply(repoPath: string, stashRef: string, keepIndex: 
 
 export async function stashDrop(repoPath: string, stashRef: string): Promise<void> {
   await invoke('stash_drop', { repoPath, stashRef })
+}
+
+export async function stashPop(repoPath: string, stashRef: string): Promise<void> {
+  await invoke('stash_pop', { repoPath, stashRef })
+}
+
+export async function stashRename(repoPath: string, stashRef: string, message: string): Promise<void> {
+  await invoke('stash_rename', { repoPath, stashRef, message })
 }
 
 // ===== 子模块（submodule）管理 =====

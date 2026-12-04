@@ -119,6 +119,57 @@ pub(crate) struct FileDiff {
     pub(crate) eol_expected: Option<String>,
 }
 
+/// 重置模式：soft 保留暂存区与工作区，mixed 保留工作区但清空暂存区，hard 两者都丢弃。
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+/// 当前仓库正在进行的 Git 操作。由真实 Git 状态文件与 index 冲突项推断。
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum OperationKind {
+    None,
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+    Unmerged,
+}
+
+#[derive(Debug, serde::Serialize, Clone)]
+pub(crate) struct OperationState {
+    pub(crate) kind: OperationKind,
+    pub(crate) can_continue: bool,
+    pub(crate) can_abort: bool,
+    pub(crate) conflicts: Vec<String>,
+}
+
+/// 一个真实 Git unified-diff hunk。header 同时作为同一次快照内的稳定 ID。
+#[derive(Debug, serde::Serialize, Clone)]
+pub(crate) struct FileHunk {
+    pub(crate) header: String,
+    pub(crate) old_start: usize,
+    pub(crate) old_count: usize,
+    pub(crate) new_start: usize,
+    pub(crate) new_count: usize,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct FileHunkSnapshot {
+    pub(crate) file_path: String,
+    pub(crate) staged: bool,
+    pub(crate) fingerprint: String,
+    pub(crate) hunks: Vec<FileHunk>,
+    pub(crate) is_binary: bool,
+    pub(crate) is_untracked: bool,
+    pub(crate) is_conflict: bool,
+    pub(crate) is_oversized: bool,
+}
+
 #[derive(Debug, serde::Serialize, Clone)]
 pub(crate) struct ConflictBlock {
     pub(crate) start_line: usize,

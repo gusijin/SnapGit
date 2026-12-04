@@ -112,6 +112,36 @@ export interface FileDiff {
   eol_expected?: string | null
 }
 
+/** 真实 Git unified-diff hunk；header 同时作为同一次快照内的稳定 ID。 */
+export interface FileHunk {
+  header: string
+  old_start: number
+  old_count: number
+  new_start: number
+  new_count: number
+}
+
+export interface FileHunkSnapshot {
+  file_path: string
+  staged: boolean
+  fingerprint: string
+  hunks: FileHunk[]
+  is_binary: boolean
+  is_untracked: boolean
+  is_conflict: boolean
+  is_oversized: boolean
+}
+
+export type ResetMode = 'soft' | 'mixed' | 'hard'
+export type OperationKind = 'none' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'unmerged'
+
+export interface OperationState {
+  kind: OperationKind
+  can_continue: boolean
+  can_abort: boolean
+  conflicts: string[]
+}
+
 export interface ConflictBlock {
   start_line: number
   separator_line: number

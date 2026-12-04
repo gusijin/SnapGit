@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Commit, FileDiff, FileStatus } from '../../types'
+import type { Commit, FileDiff, FileHunkSnapshot, FileStatus, OperationKind } from '../../types'
 import FileList from '../FileList.vue'
 import DiffViewer from '../DiffViewer.vue'
 import LogView from '../LogView.vue'
@@ -24,6 +24,9 @@ defineProps<{
   pullConflictActive: boolean
   pullStrategy: 'merge' | 'rebase'
   selectedFileDiff: FileDiff | null
+  selectedFileHunks: FileHunkSnapshot | null
+  hunkLoading: boolean
+  operationKind: OperationKind
   selectedFileStaged: boolean
   primarySelectedFile: string | null
   diffLoading: boolean
@@ -39,6 +42,10 @@ const emit = defineEmits<{
   (event: 'select-files', paths: string[], area: 'staged' | 'working'): void
   (event: 'stage-files', paths: string[]): void
   (event: 'unstage-files', paths: string[]): void
+  (event: 'apply-hunks', direction: 'stage' | 'unstage', headers: string[]): void
+  (event: 'revert-commit', commitId: string): void
+  (event: 'cherry-pick-commit', commitId: string): void
+  (event: 'reset-to-commit', commitId: string): void
   (event: 'commit-files', paths: string[]): void
   (event: 'discard-files', paths: string[]): void
   (event: 'open-file', file: FileStatus): void
@@ -69,6 +76,7 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
               :view-mode="fileViewMode"
               :loading="fileStatusLoading"
               :conflict-active="pullConflictActive"
+              :operation-kind="operationKind"
               :pull-strategy="pullStrategy"
               @select-files="onSelectFiles"
               @stage-files="emit('stage-files', $event)"
@@ -92,6 +100,9 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
               :view-mode="fileViewMode"
               :auto-scroll="diffAutoScroll"
               :staged="selectedFileStaged"
+              :hunk-snapshot="selectedFileHunks"
+              :hunk-loading="hunkLoading"
+              @apply-hunks="(direction, headers) => emit('apply-hunks', direction, headers)"
             />
           </div>
           <!-- 拖拉分隔条 -->
@@ -106,6 +117,9 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
               :loading-more="loadingMoreCommits"
               :no-more="noMoreCommits"
               :disable-single-click="true"
+              @revert-commit="emit('revert-commit', $event)"
+              @cherry-pick-commit="emit('cherry-pick-commit', $event)"
+              @reset-to-commit="emit('reset-to-commit', $event)"
               @select-commit="emit('select-commit', $event)"
               @open-history="emit('open-history', $event)"
               @load-more="emit('load-more')"
@@ -132,6 +146,9 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
               @load-more="emit('load-more')"
               @toast="emit('toast', $event)"
               @tag-created="emit('tag-created')"
+              @revert-commit="emit('revert-commit', $event)"
+              @cherry-pick-commit="emit('cherry-pick-commit', $event)"
+              @reset-to-commit="emit('reset-to-commit', $event)"
               :show-exit-button="true"
               @exit-log="emit('exit-log')"
             />

@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Branch, StashEntry } from '../types'
 import { getUpstream, checkRemoteBranchDeletable } from '../api/git'
-import { GitBranch, GitBranchPlus, ArrowUpFromLine, ArrowDownToLine, GitMerge, Pencil, Download, Archive, Sparkles, Trash2, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { GitBranch, GitBranchPlus, ArrowUpFromLine, ArrowDownToLine, GitMerge, Pencil, Download, Archive, ArchiveRestore, Sparkles, Trash2, ChevronDown, ChevronRight } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -20,7 +20,7 @@ const props = defineProps<Props>()
 const emit = defineEmits([
   'checkout-branch', 'checkout-fast-forward', 'checkout-force', 'checkout-cancel',
   'create-branch', 'merge-branch', 'rename-branch', 'push-branch', 'pull-branch',
-  'checkout-remote', 'stash-apply', 'stash-drop', 'delete-branch', 'delete-remote-branch',
+  'checkout-remote', 'stash-apply', 'stash-pop', 'stash-rename', 'stash-drop', 'delete-branch', 'delete-remote-branch',
   'load-full-branches',
 ])
 
@@ -119,6 +119,20 @@ function handleStashDropFromMenu() {
   const stash = stashContextMenu.value.stash
   if (!stash) return
   emit('stash-drop', stash.stash_ref)
+  closeStashContextMenu()
+}
+
+function handleStashPopFromMenu() {
+  const stash = stashContextMenu.value.stash
+  if (!stash) return
+  emit('stash-pop', stash.stash_ref)
+  closeStashContextMenu()
+}
+
+function handleStashRenameFromMenu() {
+  const stash = stashContextMenu.value.stash
+  if (!stash) return
+  emit('stash-rename', stash)
   closeStashContextMenu()
 }
 
@@ -516,6 +530,14 @@ defineExpose({ openCreateDialog })
         <div class="menu-item" @click="handleStashApplyFromMenu">
           <Sparkles :size="14" class="menu-icon" />
           <span>{{ t('branchPanel.applyStash') }}</span>
+        </div>
+        <div class="menu-item" @click="handleStashPopFromMenu">
+          <ArchiveRestore :size="14" class="menu-icon" />
+          <span>{{ t('branchPanel.popStash') }}</span>
+        </div>
+        <div class="menu-item" @click="handleStashRenameFromMenu">
+          <Pencil :size="14" class="menu-icon" />
+          <span>{{ t('branchPanel.renameStash') }}</span>
         </div>
         <div class="menu-item menu-item-danger" @click="handleStashDropFromMenu">
           <Trash2 :size="14" class="menu-icon" />

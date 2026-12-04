@@ -36,6 +36,10 @@ mod scan;
 
 mod diff;
 
+mod hunks;
+
+mod operations;
+
 mod stash_submodules;
 
 mod tags;
@@ -50,8 +54,10 @@ pub(crate) use diff::*;
 pub(crate) use edit_menu::*;
 pub(crate) use git_core::*;
 pub(crate) use history::*;
+pub(crate) use hunks::*;
 pub(crate) use models::*;
 pub(crate) use mutations::*;
+pub(crate) use operations::*;
 pub(crate) use repository::*;
 pub(crate) use scan::*;
 pub(crate) use stash_submodules::*;
@@ -207,6 +213,17 @@ fn main() {
             push_tag,
             fetch_tags,
             checkout_tag,
+            get_file_hunks,
+            apply_hunks,
+            amend_commit,
+            reset_repository,
+            cherry_pick_commit,
+            revert_commit,
+            get_operation_state,
+            continue_operation,
+            abort_operation,
+            stash_pop,
+            stash_rename,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

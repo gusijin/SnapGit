@@ -129,7 +129,8 @@ pub(crate) fn parse_stash_rest(rest: &str) -> (String, String) {
         let message = without_prefix[sep + 2..].to_string();
         (branch, message)
     } else {
-        (without_prefix.to_string(), String::new())
+        // stash store -m 可以写入不带 "On branch:" 前缀的裸消息。
+        (String::new(), without_prefix.to_string())
     }
 }
 
@@ -198,6 +199,119 @@ pub(crate) async fn stash_drop(repo_path: String, stash_ref: String) -> Result<(
     })
     .await
     .map_err(|e| format!("删除储藏失败: {}", e))?
+}
+
+fn validate_stash_ref(stash_ref: &str) -> Result<()> {
+    let valid = stash_ref
+        .strip_prefix("stash@{")
+        .and_then(|s| s.strip_suffix('}'))
+        .map(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or(false);
+    if valid {
+        Ok(())
+    } else {
+        Err("无效的储藏标识".to_string())
+    }
+}
+
+/// 应用并删除栈顶储藏；冲突时 Git 会保留储藏，由前端刷新冲突列表。
+#[tauri::command]
+pub(crate) async fn stash_pop(repo_path: String, stash_ref: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = git_write_guard();
+        validate_stash_ref(&stash_ref)?;
+        let output = git_command()
+            .arg("-C")
+            .arg(&repo_path)
+            .arg("stash")
+            .arg("pop")
+            .arg(&stash_ref)
+            .output()
+            .map_err(|e| format!("无法执行 git stash pop: {}", e))?;
+        invalidate_repo_caches(&repo_path);
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let msg = format!("{}{}", stderr, stdout);
+            Err(if msg.trim().is_empty() {
+                "应用储藏失败".to_string()
+            } else {
+                msg
+            })
+        }
+    })
+    .await
+    .map_err(|e| format!("弹出储藏失败: {}", e))?
+}
+
+fn stash_subject(repo_path: &str, stash_ref: &str) -> Result<String> {
+    let output = run_git_output(
+        repo_path,
+        &["stash", "list", "--format=%gd%x00%gs"],
+        "读取储藏信息失败",
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if let Some((current_ref, subject)) = line.split_once('\0') {
+            if current_ref == stash_ref {
+                return Ok(subject.to_string());
+            }
+        }
+    }
+    Err("储藏不存在".to_string())
+}
+
+/// Git 没有 stash rename，通过 drop + store 同一 commit OID 重写 reflog message。
+#[tauri::command]
+pub(crate) async fn stash_rename(
+    repo_path: String,
+    stash_ref: String,
+    message: String,
+) -> Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = git_write_guard();
+        validate_stash_ref(&stash_ref)?;
+        let message = message.trim();
+        if message.is_empty() {
+            return Err("储藏名称不能为空".to_string());
+        }
+        let original_subject = stash_subject(&repo_path, &stash_ref)?;
+        let (branch, _) = parse_stash_rest(&original_subject);
+        let new_subject = if branch.is_empty() {
+            message.to_string()
+        } else {
+            format!("On {}: {}", branch, message)
+        };
+        let revision = format!("{}^{{commit}}", stash_ref);
+        let oid_output = run_git_output(
+            &repo_path,
+            &["rev-parse", "--verify", &revision],
+            "读取储藏提交失败",
+        )?;
+        let oid = String::from_utf8_lossy(&oid_output.stdout)
+            .trim()
+            .to_string();
+        run_git_output(&repo_path, &["stash", "drop", &stash_ref], "重命名储藏失败")?;
+        if let Err(error) = run_git_output(
+            &repo_path,
+            &["stash", "store", "-m", &new_subject, &oid],
+            "重命名储藏失败",
+        ) {
+            // 尽力回滚：store 失败时把原 subject 重新写回栈顶。
+            let _ = run_git_output(
+                &repo_path,
+                &["stash", "store", "-m", &original_subject, &oid],
+                "回滚储藏失败",
+            );
+            return Err(error);
+        }
+        invalidate_repo_caches(&repo_path);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("重命名储藏失败: {}", e))?
 }
 
 // ===== 子模块（submodule）管理 =====

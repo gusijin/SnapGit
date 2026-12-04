@@ -74,6 +74,7 @@ fn build_menu(
 
     // —— 仓库（快捷键与 Windows 前端注册的 Ctrl/⌘ 组合一致）——
     let commit_item = MenuItem::with_id(app, "commit", "提交", true, Some("CmdOrCtrl+S"))?;
+    let amend_item = MenuItem::with_id(app, "amend", "修改最近提交", true, None::<&str>)?;
     let push_item = MenuItem::with_id(app, "push", "推送", true, Some("CmdOrCtrl+Shift+P"))?;
     let pull_item = MenuItem::with_id(app, "pull", "拉取", true, Some("CmdOrCtrl+Shift+L"))?;
     let refresh_item = MenuItem::with_id(app, "refresh", "刷新", true, Some("CmdOrCtrl+R"))?;
@@ -83,6 +84,7 @@ fn build_menu(
     let new_branch_item = MenuItem::with_id(app, "new-branch", "新建分支", true, None::<&str>)?;
     let checkout_branch_item =
         MenuItem::with_id(app, "checkout-branch", "切换分支", true, None::<&str>)?;
+    let reset_item = MenuItem::with_id(app, "reset", "重置当前分支…", true, None::<&str>)?;
 
     // —— 视图（与 Windows MenuBar.vue 的顺序、勾选语义完全一致）——
     // 深色主题初始 false：前端 useTheme 默认浅色；启动后 menu-state 按 localStorage 实际值同步。
@@ -173,6 +175,7 @@ fn build_menu(
         true,
         &[
             &commit_item,
+            &amend_item,
             &push_item,
             &pull_item,
             &repo_sep,
@@ -183,7 +186,7 @@ fn build_menu(
         app,
         "分支",
         true,
-        &[&new_branch_item, &checkout_branch_item],
+        &[&new_branch_item, &checkout_branch_item, &reset_item],
     )?;
     let view_menu = Submenu::with_items(
         app,
@@ -239,6 +242,7 @@ fn build_menu(
         ),
         ("menu.config".into(), TextItem::Normal(repo_config_item)),
         ("menu.commit".into(), TextItem::Normal(commit_item)),
+        ("menu.amend".into(), TextItem::Normal(amend_item)),
         ("menu.push".into(), TextItem::Normal(push_item)),
         ("menu.pull".into(), TextItem::Normal(pull_item)),
         ("menu.refresh".into(), TextItem::Normal(refresh_item)),
@@ -247,6 +251,7 @@ fn build_menu(
             "menu.checkoutBranch".into(),
             TextItem::Normal(checkout_branch_item),
         ),
+        ("menu.reset".into(), TextItem::Normal(reset_item)),
         (
             "menu.worktreeView".into(),
             TextItem::Check(worktree_item.clone()),

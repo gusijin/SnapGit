@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { FileDiff, DiffLine, DiffSegment } from '../types'
+import type { FileDiff, FileHunkSnapshot, DiffLine, DiffSegment } from '../types'
 import { fileLang, tokenizeLine } from '../syntaxHighlight'
 import { changedRanges, markChangedTokens, type StyledToken } from '../diffTokens'
 import {
   FileQuestion, CheckCircle2, GitCompare, History, Pencil, FileArchive, FileX,
-  ChevronUp, ChevronDown,
+  ChevronUp, ChevronDown, Check, Plus, Minus,
 } from 'lucide-vue-next'
 
 interface Props {
@@ -15,11 +15,16 @@ interface Props {
   loading?: boolean
   viewMode?: 'working-tree' | 'commit'
   autoScroll?: boolean
-  // 当前差异来自 index（HEAD vs 暂存区）还是工作区；仅影响标题文案
+  // staged=true：HEAD vs index；staged=false：index vs 工作区
   staged?: boolean
+  hunkSnapshot?: FileHunkSnapshot | null
+  hunkLoading?: boolean
 }
 
 const props = defineProps<Props>()
+const emit = defineEmits<{
+  (event: 'apply-hunks', direction: 'stage' | 'unstage', headers: string[]): void
+}>()
 const { t } = useI18n()
 
 const leftScrollRef = ref<HTMLElement | null>(null)
@@ -351,6 +356,76 @@ const hunks = computed<DiffHunk[]>(() => {
   return result
 })
 
+// ---- 真实 Git hunk 选择（与上面的视觉连接带分离）----
+const selectedHunkHeaders = ref<Set<string>>(new Set())
+watch(
+  () => props.hunkSnapshot,
+  () => { selectedHunkHeaders.value = new Set() },
+)
+
+const canApplyHunks = computed(() => {
+  const snapshot = props.hunkSnapshot
+  return props.viewMode !== 'commit'
+    && !!snapshot
+    && !snapshot.is_binary
+    && !snapshot.is_untracked
+    && !snapshot.is_conflict
+    && !snapshot.is_oversized
+    && snapshot.hunks.length > 0
+})
+
+// 用 old/new 行号把 Git hunk 映射到当前展示行；只用于放置选择按钮，不参与 patch 生成。
+const gitHunkUi = computed(() => {
+  const snapshot = props.hunkSnapshot
+  const lines = props.diff?.lines ?? []
+  if (!snapshot) return []
+  return snapshot.hunks.map((hunk) => {
+    let start = -1
+    let end = -1
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      const inNew = line.new_line != null
+        && hunk.new_count > 0
+        && line.new_line >= hunk.new_start
+        && line.new_line < hunk.new_start + hunk.new_count
+      const inOld = line.old_line != null
+        && hunk.old_count > 0
+        && line.old_line >= hunk.old_start
+        && line.old_line < hunk.old_start + hunk.old_count
+      if (inNew || inOld) {
+        if (start < 0) start = i
+        end = i + 1
+      }
+    }
+    return { header: hunk.header, start, end }
+  }).filter((hunk) => hunk.start >= 0)
+})
+
+// 只渲染可视窗口内的 hunk 按钮，避免大文件生成成千上万个 DOM。
+const visibleHunkActions = computed(() => {
+  const height = viewportH.value || 600
+  return gitHunkUi.value
+    .map((hunk, index) => ({
+      ...hunk,
+      index,
+      top: ((hunk.start + hunk.end) / 2) * ROW_HEIGHT - scrollTop.value - 7,
+    }))
+    .filter((hunk) => hunk.top > -18 && hunk.top < height + 18)
+})
+
+function toggleHunk(header: string) {
+  if (props.hunkLoading) return
+  const next = new Set(selectedHunkHeaders.value)
+  if (next.has(header)) next.delete(header)
+  else next.add(header)
+  selectedHunkHeaders.value = next
+}
+
+function applySelectedHunks() {
+  if (selectedHunkHeaders.value.size === 0 || props.hunkLoading) return
+  emit('apply-hunks', props.staged ? 'unstage' : 'stage', Array.from(selectedHunkHeaders.value))
+}
+
 // ---- 差异导航（IDEA 的 F6 / Shift+F6 逐处跳转）----
 // 跳转位置只由「当前滚动到的顶部行」推导，不依赖 currentHunkIdx 状态：
 // 落点故意在目标块上方留 JUMP_PAD_LINES 行（看得见上下文），若用状态推进，
@@ -505,6 +580,19 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
       <span>{{ t('diffViewer.title') }}</span>
       <span v-if="filePath" class="file-title">{{ fileName() }}</span>
       <span v-if="eolLabel" class="file-eol">{{ eolLabel }}</span>
+      <div v-if="canApplyHunks" class="hunk-toolbar">
+        <span class="hunk-selected-count">{{ t('diffViewer.hunksSelected', { n: selectedHunkHeaders.size }) }}</span>
+        <button
+          type="button"
+          class="hunk-apply-btn"
+          :disabled="selectedHunkHeaders.size === 0 || hunkLoading"
+          @click="applySelectedHunks"
+        >
+          <Minus v-if="staged" :size="12" />
+          <Plus v-else :size="12" />
+          <span>{{ staged ? t('diffViewer.unstageHunks') : t('diffViewer.stageHunks') }}</span>
+        </button>
+      </div>
       <!-- 差异导航：逐处跳转 + 当前处计数（F6 / Shift+F6 / Alt+↑↓，也可点右侧标尺） -->
       <div v-if="hunks.length > 0" class="diff-nav">
         <button type="button" class="nav-btn" :title="t('diffViewer.prevChange')" @click="stepHunk(-1)">
@@ -551,7 +639,7 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
       <div class="diff-table-header">
         <div class="header-side">
           <History :size="12" class="side-icon" />
-          <span class="header-title">{{ viewMode === 'commit' ? t('diffViewer.oldParentCommit') : t('diffViewer.oldHead') }}</span>
+          <span class="header-title">{{ viewMode === 'commit' ? t('diffViewer.oldParentCommit') : (staged ? t('diffViewer.oldHead') : t('diffViewer.oldIndex')) }}</span>
         </div>
         <div class="header-divider"></div>
         <div class="header-side">
@@ -598,8 +686,8 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
           </div>
         </div>
 
-        <!-- 中间 gutter：Beyond Compare / IDEA 风格差异连接带（纯装饰，随滚动 translateY 同步） -->
-        <div class="middle-gutter" aria-hidden="true">
+        <!-- 中间 gutter：连接带 + Git hunk 选择按钮（按钮跟随滚动位置，只渲染可视窗口） -->
+        <div class="middle-gutter">
           <svg
             v-if="renderLines.length > 0"
             ref="midBandsRef"
@@ -607,6 +695,7 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
             :viewBox="`0 0 ${GUTTER_W} ${bandsHeight}`"
             :style="{ height: bandsHeight + 'px' }"
             preserveAspectRatio="none"
+            aria-hidden="true"
           >
             <path
               v-for="h in hunks"
@@ -617,6 +706,21 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
               vector-effect="non-scaling-stroke"
             />
           </svg>
+          <div v-if="canApplyHunks" class="hunk-actions">
+            <button
+              v-for="h in visibleHunkActions"
+              :key="h.header"
+              type="button"
+              class="hunk-check"
+              :class="{ selected: selectedHunkHeaders.has(h.header) }"
+              :style="{ top: h.top + 'px' }"
+              :title="t('diffViewer.selectHunk', { n: h.index + 1 })"
+              :disabled="hunkLoading"
+              @click.stop="toggleHunk(h.header)"
+            >
+              <Check v-if="selectedHunkHeaders.has(h.header)" :size="10" />
+            </button>
+          </div>
         </div>
 
         <div class="side-wrapper">
@@ -719,6 +823,49 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
 .header-icon {
   color: var(--accent-text);
   flex-shrink: 0;
+}
+
+.hunk-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.hunk-selected-count {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 400;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.hunk-apply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.hunk-apply-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+.hunk-apply-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* 差异导航：贴到标题栏最右，扁平无边框（与工具栏同一视觉，不引入按钮盒子） */
@@ -894,6 +1041,45 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
 .diff-bands .band-mod {
   fill: rgba(188, 129, 20, 0.09);
   stroke: var(--color-mod);
+}
+
+.hunk-actions {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.hunk-check {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--border-medium);
+  border-radius: 3px;
+  background: var(--bg-secondary);
+  color: #fff;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.hunk-check:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+}
+
+.hunk-check.selected {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+}
+
+.hunk-check:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* 连接带描边统一为 1px / 0.45：不再对「当前差异块」加粗描边——

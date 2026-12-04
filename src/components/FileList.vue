@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { FileStatus } from '../types'
+import type { FileStatus, OperationKind } from '../types'
 // 文件类型图标映射统一从共享工具引入（与仓库面板文件树共用一套，保证风格一致）
 import { getFileIcon } from '../utils/fileIcons'
 import {
@@ -19,7 +19,9 @@ interface Props {
   // 仅 working-tree 视图使用：为 true 时在面板底部展示「冲突解决条」，
   // 提供「完成合并/继续变基」与「放弃」入口，替代原先的弹窗。
   conflictActive?: boolean
-  // 进行中的拉取策略，决定解决条按钮文案（merge → 完成合并 / rebase → 继续变基）
+  // 当前 Git 操作类型，决定冲突解决条按钮文案。
+  operationKind?: OperationKind
+  // 兼容旧调用方；operationKind 缺省时回退到拉取策略。
   pullStrategy?: 'merge' | 'rebase' | null
 }
 
@@ -30,6 +32,24 @@ const emit = defineEmits(['select-files', 'stage-files', 'unstage-files', 'commi
 // MM（暂存后又改了工作区）会同时出现在两个区，靠这个标记区分单击/右键作用于哪一半。
 type FileArea = 'staged' | 'working'
 const { t } = useI18n()
+
+const canContinueOperation = computed(() => props.operationKind !== 'unmerged')
+const resolveLabel = computed(() => {
+  switch (props.operationKind) {
+    case 'rebase': return t('fileList.continueRebase')
+    case 'cherry-pick': return t('fileList.continueCherryPick')
+    case 'revert': return t('fileList.continueRevert')
+    default: return t('fileList.finishMerge')
+  }
+})
+const abortLabel = computed(() => {
+  switch (props.operationKind) {
+    case 'rebase': return t('fileList.abortRebase')
+    case 'cherry-pick': return t('fileList.abortCherryPick')
+    case 'revert': return t('fileList.abortRevert')
+    default: return t('fileList.abortMerge')
+  }
+})
 
 const pendingClickTimer = ref<number | null>(null)
 const PENDING_CLICK_DELAY = 200
@@ -292,10 +312,11 @@ const hasConflicts = computed(() => conflictCount.value > 0)
       <!-- 工作区视图：已暂存 / 未暂存 两组，各自展示 XY 位中属于自己的那一半 -->
       <template v-if="viewMode === 'working-tree'">
         <section v-for="group in fileGroups" :key="group.key" class="file-group">
-          <div class="group-header">
+          <div v-if="fileGroups.length > 1 || group.key === 'staged'" class="group-header">
             <span class="group-dot" :class="group.key"></span>
             <span class="group-title">{{ group.key === 'staged' ? t('fileList.stagedGroup') : t('fileList.unstagedGroup') }}</span>
-            <span class="group-count">{{ group.files.length }}</span>
+            <!-- 只有一个分组时，总数已由面板标题展示，不再重复分组计数。 -->
+            <span v-if="fileGroups.length > 1" class="group-count">{{ group.files.length }}</span>
           </div>
           <div
             v-for="file in group.files"
@@ -361,21 +382,24 @@ const hasConflicts = computed(() => conflictCount.value > 0)
         </span>
       </div>
       <div class="cb-actions">
-        <button
-          type="button"
-          class="cb-btn cb-primary"
-          :disabled="hasConflicts"
-          @click="$emit('resolve-conflicts')"
-        >
-          {{ pullStrategy === 'rebase' ? t('fileList.continueRebase') : t('fileList.finishMerge') }}
-        </button>
-        <button
-          type="button"
-          class="cb-btn"
-          @click="$emit('abort-conflicts')"
-        >
-          {{ pullStrategy === 'rebase' ? t('fileList.abortRebase') : t('fileList.abortMerge') }}
-        </button>
+        <template v-if="canContinueOperation">
+          <button
+            type="button"
+            class="cb-btn cb-primary"
+            :disabled="hasConflicts"
+            @click="$emit('resolve-conflicts')"
+          >
+            {{ resolveLabel }}
+          </button>
+          <button
+            type="button"
+            class="cb-btn"
+            @click="$emit('abort-conflicts')"
+          >
+            {{ abortLabel }}
+          </button>
+        </template>
+        <span v-else class="cb-desc">{{ t('fileList.manualResolve') }}</span>
       </div>
     </div>
 

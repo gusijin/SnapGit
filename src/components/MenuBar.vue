@@ -12,6 +12,7 @@ import {
   GitCommitVertical,
   ArrowUpFromLine,
   ArrowDownToLine,
+  RotateCcw,
   RefreshCw,
   GitBranch,
   ArrowLeftRight,
@@ -34,7 +35,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits([
-  'open-repo', 'clone-repo', 'commit', 'push', 'pull',
+  'open-repo', 'clone-repo', 'commit', 'amend', 'push', 'pull', 'reset',
   'branch', 'checkout-branch', 'refresh',
   'repo-config', 'quit', 'about', 'toggle-theme', 'toggle-submodules', 'toggle-tags', 'toggle-sidebar',
   'show-working-tree', 'show-log', 'toggle-log-panel'
@@ -100,6 +101,7 @@ const menuItems = computed<MenuEntry[]>(() => [
     nameKey: 'menu.repository',
     submenu: [
       { labelKey: 'menu.commit', action: 'commit', icon: GitCommitVertical },
+      { labelKey: 'menu.amend', action: 'amend', icon: GitCommitVertical },
       { labelKey: 'menu.push', action: 'push', icon: ArrowUpFromLine },
       { labelKey: 'menu.pull', action: 'pull', icon: ArrowDownToLine },
       { type: 'separator' },
@@ -110,7 +112,8 @@ const menuItems = computed<MenuEntry[]>(() => [
     nameKey: 'menu.branch',
     submenu: [
       { labelKey: 'menu.newBranch', action: 'branch', icon: GitBranch },
-      { labelKey: 'menu.checkoutBranch', action: 'checkout-branch', icon: ArrowLeftRight }
+      { labelKey: 'menu.checkoutBranch', action: 'checkout-branch', icon: ArrowLeftRight },
+      { labelKey: 'menu.reset', action: 'reset', icon: RotateCcw }
     ]
   },
   {

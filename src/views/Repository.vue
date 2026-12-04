@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { GitCommitVertical, ArrowUpFromLine, FolderOpen, HelpCircle, XCircle } from 'lucide-vue-next'
@@ -31,15 +32,18 @@ const CloneDialog = defineAsyncComponent(() => import('../components/CloneDialog
 const RepoConfigDialog = defineAsyncComponent(() => import('../components/RepoConfigDialog.vue'))
 const CheckoutBranchDialog = defineAsyncComponent(() => import('../components/CheckoutBranchDialog.vue'))
 const AddRemoteDialog = defineAsyncComponent(() => import('../components/AddRemoteDialog.vue'))
+const ResetDialog = defineAsyncComponent(() => import('../components/ResetDialog.vue'))
 
 const {
   isMacOS, repoPath, currentBranch, commits, loadingMoreCommits, noMoreCommits, branches, branchListReady,
   fileStatuses, fileStatusLoading, stashes, upstreamBranch, remoteUrl, lastPullTime, scannedProjects,
-  isScanning, fileTrees, loadingFileTree, switchingPath, switchingShown, selectedFiles, selectedFileDiff, selectedFileStaged,
+  isScanning, fileTrees, loadingFileTree, switchingPath, switchingShown, selectedFiles, selectedFileDiff, selectedFileHunks, selectedFileStaged, isApplyingHunks: hunkLoading,
   primarySelectedFile, firstScreenReady, diffLoading, diffAutoScroll, fileViewMode, mainView, currentCommitId,
   commitFiles, displayedFiles, workingTreeCounts, repoName, leftPanelWidth, branchPanelFlex, fileListFlex,
   diffAreaFlex, logAreaFlex, logPaneFlex, logDetailFlex, leftPanelCollapsed, logCollapsed, showCommitDialog,
-  commitMessage, committingFiles, isCommitting, showDeleteDialog, projectToDelete, checkoutError,
+  commitMessage, committingFiles, isCommitting, amendLastCommit, showDeleteDialog, projectToDelete, checkoutError,
+  showResetDialog, resetTarget, resetMode, isResetting, operationState,
+  showStashRenameDialog, stashRenameTarget, stashRenameMessage, isRenamingStash,
   checkoutTargetBranch, showStashDialog, stashMessage, stashIncludeUntracked, stashKeepIndex, isStashing,
   toastMessage, toastType, toastVisible, errorDialogVisible, errorMessage, showPushDialog, pushDialogBranch,
   pushDialogAuthMode, pushDialogError, showCloneDialog, showRepoConfig, configRepoPath, showCheckoutBranch,
@@ -51,8 +55,10 @@ const {
   handleMenuAction, openScannedProject, requestDeleteProject, openRepoConfig, loadProjectFileTree,
   handleSelectFileFromTree, handleCheckoutFastForward, handleCheckoutForce, handleCheckoutCancel, handleCreateBranch,
   handleMergeBranch, handleRenameBranch, handleDeleteBranch, handleDeleteRemoteBranch, handlePushBranch,
-  handleCheckoutRemote, handleCheckoutTag, handleStashApply, handleStashDrop, onSubmoduleChanged, openSubmodule, handleSelectFiles,
-  handleStageFiles, handleUnstageFiles, requestCommitFiles, handleDiscardFiles, handleOpenFile, finishPullResolve, abortPullResolve,
+  handleCheckoutRemote, handleCheckoutTag, handleStashApply, handleStashDrop, handleStashPop, openStashRenameDialog,
+  cancelStashRename, confirmStashRename, onSubmoduleChanged, openSubmodule, handleSelectFiles,
+  handleStageFiles, handleUnstageFiles, handleApplyHunks, requestCommitFiles, handleDiscardFiles, handleOpenFile, finishPullResolve, abortPullResolve,
+  openResetDialog, cancelReset, confirmReset, handleCherryPickCommit, handleRevertCommit,
   loadMoreCommits, handleSelectCommit, openCommitHistory, exitLogView, startResizeCenter, startResizeLogView,
   startResizeLogDetail, startResizeBranchPanel, startResizeLeftPanel, cancelCommit, handleCommitAndPush, handleCommit,
   cancelDeleteProject, confirmDeleteProject, confirmInitRepo, openAddRemoteDialog, handlePullStrategy, onRemoteAdded,
@@ -99,6 +105,8 @@ onMounted(() => {
       @open-repo="handleOpenRepo"
       @clone-repo="showCloneDialog = true"
       @commit="handleCommitFromToolbar"
+      @amend="handleMenuAction('amend')"
+      @reset="handleMenuAction('reset')"
       @push="handlePush"
       @pull="handlePull"
       @refresh="refreshAll"
@@ -193,6 +201,8 @@ onMounted(() => {
           @pull-branch="handlePull"
           @checkout-remote="handleCheckoutRemote"
           @stash-apply="handleStashApply"
+          @stash-pop="handleStashPop"
+          @stash-rename="openStashRenameDialog"
           @stash-drop="handleStashDrop"
         />
 
@@ -243,6 +253,9 @@ onMounted(() => {
       :pull-conflict-active="pullConflictActive"
       :pull-strategy="pendingPullStrategy"
       :selected-file-diff="selectedFileDiff"
+      :selected-file-hunks="selectedFileHunks"
+      :hunk-loading="hunkLoading"
+      :operation-kind="operationState.kind"
       :selected-file-staged="selectedFileStaged"
       :primary-selected-file="primarySelectedFile"
       :diff-loading="diffLoading"
@@ -255,6 +268,10 @@ onMounted(() => {
       @select-files="handleSelectFiles"
       @stage-files="handleStageFiles"
       @unstage-files="handleUnstageFiles"
+      @apply-hunks="handleApplyHunks"
+      @revert-commit="handleRevertCommit"
+      @cherry-pick-commit="handleCherryPickCommit"
+      @reset-to-commit="openResetDialog"
       @commit-files="requestCommitFiles"
       @discard-files="handleDiscardFiles"
       @open-file="handleOpenFile"
@@ -324,6 +341,14 @@ onMounted(() => {
           />
         </div>
 
+        <label class="flex items-center gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" v-model="amendLastCommit" />
+          <span>{{ t('repository.amendLastCommit') }}</span>
+        </label>
+        <p v-if="amendLastCommit" class="rounded bg-[var(--color-mod)]/10 p-2 text-xs text-[var(--color-mod)]">
+          {{ t('repository.amendWarning') }}
+        </p>
+
         <div class="flex items-center justify-between gap-3 pt-1">
           <p class="whitespace-nowrap text-xs text-muted-foreground">{{ t('repository.commitShortcut') }}</p>
           <div class="flex shrink-0 gap-2">
@@ -337,6 +362,42 @@ onMounted(() => {
             </Button>
           </div>
         </div>
+      </DialogContent>
+    </Dialog>
+
+    <ResetDialog
+      :open="showResetDialog"
+      :target="resetTarget"
+      :mode="resetMode"
+      :submitting="isResetting"
+      @update:open="showResetDialog = $event"
+      @update:target="resetTarget = $event"
+      @update:mode="resetMode = $event"
+      @confirm="confirmReset"
+      @cancel="cancelReset"
+    />
+
+    <Dialog v-model:open="showStashRenameDialog">
+      <DialogContent class="max-w-[420px] gap-4 p-5">
+        <DialogHeader class="gap-2">
+          <DialogTitle class="text-[15px]">{{ t('repository.stashRenameTitle') }}</DialogTitle>
+          <DialogDescription class="text-xs">
+            {{ t('repository.stashRenameDesc', { index: stashRenameTarget?.index ?? 0 }) }}
+          </DialogDescription>
+        </DialogHeader>
+        <Input
+          v-model="stashRenameMessage"
+          :placeholder="t('repository.stashRenamePlaceholder')"
+          @keydown.enter="confirmStashRename"
+        />
+        <DialogFooter class="gap-2">
+          <Button variant="outline" size="sm" :disabled="isRenamingStash" @click="cancelStashRename">
+            {{ t('common.cancel') }}
+          </Button>
+          <Button size="sm" :disabled="isRenamingStash || !stashRenameMessage.trim()" @click="confirmStashRename">
+            {{ isRenamingStash ? t('repository.stashRenaming') : t('repository.stashRenameConfirm') }}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
 

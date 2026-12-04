@@ -4,14 +4,15 @@ import { useI18n } from 'vue-i18n'
 import {
   getCommits, getBranches, getFileStatus, getInitialData, stageFiles, unstageFiles, discardFile, commitChanges,
   checkoutBranch, pullBranch, pullWithStrategy, openRepository, initRepository, saveRecentRepository, openFolderDialog,
-  scanProjects, getFileTree, getFileDiff, getCommitFiles,
+  scanProjects, getFileTree, getFileDiff, getFileHunks, applyHunks, getCommitFiles,
   createBranch, mergeBranch, renameBranch, checkoutRemoteBranch, checkoutTag,
   getUpstream, getRemotes, getRemoteUrl, pushChanges, deleteBranch, deleteRemoteBranch,
-  stashCreate, stashList, stashApply, stashDrop, openEditWindow,
-  finishMerge, continueRebase, abortMerge, abortRebase,
+  stashCreate, stashList, stashApply, stashDrop, stashPop, stashRename, openEditWindow,
+  amendCommit, resetRepository, cherryPickCommit, revertCommit,
+  getOperationState, continueOperation, abortOperation,
 } from '../api/git'
 import { classifyPushError, cleanGitError } from '../pushError'
-import type { Commit, Branch, FileStatus, ScannedProject, FileTreeNode, FileDiff, StashEntry } from '../types'
+import type { Commit, Branch, FileStatus, ScannedProject, FileTreeNode, FileDiff, FileHunkSnapshot, StashEntry, OperationState, ResetMode } from '../types'
 import {
   NOISE_DIR_RE, sanitizePath, sanitizeProjects, fileNameOf, firstCommitFilePath,
   isNothingToCommit, isGitInternalPath, isNoiseDir, isSameDiff, isValidDiff,
@@ -83,6 +84,8 @@ let switchTimer: ReturnType<typeof setTimeout> | null = null
 // 差异
 const selectedFiles = ref<string[]>([])
 const selectedFileDiff = ref<FileDiff | null>(null)
+const selectedFileHunks = ref<FileHunkSnapshot | null>(null)
+const isApplyingHunks = ref(false)
 const primarySelectedFile = computed(() => selectedFiles.value[0] || null)
 
 // ===== 工作区文件自动刷新（fs watch） =====
@@ -168,8 +171,21 @@ const showCommitDialog = ref(false)
 const commitMessage = ref('')
 const committingFiles = ref<string[]>([])
 const isCommitting = ref(false)
+const amendLastCommit = ref(false)
 const showDeleteDialog = ref(false)
 const projectToDelete = ref<ScannedProject | null>(null)
+
+// 精细提交控制
+const showResetDialog = ref(false)
+const resetTarget = ref('')
+const resetMode = ref<ResetMode>('mixed')
+const isResetting = ref(false)
+const operationState = ref<OperationState>({ kind: 'none', can_continue: false, can_abort: false, conflicts: [] })
+const isContinuingOperation = ref(false)
+const showStashRenameDialog = ref(false)
+const stashRenameTarget = ref<StashEntry | null>(null)
+const stashRenameMessage = ref('')
+const isRenamingStash = ref(false)
 
 // 文件编辑：改为在独立新窗口中打开（Rust 端 open_edit_window 创建 WebviewWindow）
 
@@ -652,11 +668,11 @@ async function confirmInitRepo() {
     const info = await initRepository(pendingInitPath.value)
     showInitRepoDialog.value = false
     await applyRepoInfo(pendingInitPath.value, info)
-    showToast(t('repository.initSuccess', { name: info.name }), 'success')
+    showToast(t('repository.initRepoSuccess', { name: info.name }), 'success')
   } catch (e) {
     console.error('Init repo error:', e)
     initing.value = false
-    showToast(t('repository.initFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+    showToast(t('repository.initRepoFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
   }
 }
 
@@ -703,6 +719,7 @@ async function loadRepoData(withFullBranches = false) {
   stashes.value = []
   selectedFiles.value = []
   selectedFileDiff.value = null
+  selectedFileHunks.value = null
   commitFiles.value = []
   currentBranch.value = ''
   branchListReady.value = false
@@ -710,6 +727,8 @@ async function loadRepoData(withFullBranches = false) {
   loadingMoreCommits.value = false
   fileStatuses.value = []
   fileStatusLoading.value = true
+  operationState.value = { kind: 'none', can_continue: false, can_abort: false, conflicts: [] }
+  pullConflictActive.value = false
   perfMark('loadRepoData 开始（首屏一次 IPC 合并取四项，其余后台）')
 
   // 幂等开门：首屏数据回来就开首屏门闩。
@@ -770,6 +789,13 @@ async function loadRepoData(withFullBranches = false) {
       stashList(path)
         .then((data) => { if (repoPath.value === path) stashes.value = data })
         .catch(() => { if (repoPath.value === path) stashes.value = [] })
+      getOperationState(path)
+        .then((state) => {
+          if (repoPath.value !== path) return
+          operationState.value = state
+          pullConflictActive.value = state.kind !== 'none'
+        })
+        .catch(() => {})
       // 全量 ahead/behind（逐分支图遍历，最重）：首屏与切库不再主动拉，
       // 改为用户点刷新或展开本地分支分组时按需补全（loadFullBranches）。
       // 当前分支的 ahead/behind 仍由阶段 2 的 getBranches(false) 计算，不受影响。
@@ -911,24 +937,28 @@ async function handleSelectFiles(paths: string[], area: 'staged' | 'working' = '
   // 提交历史视图没有暂存区概念，强制走工作区/提交差异
   selectedFileStaged.value = fileViewMode.value === 'working-tree' && area === 'staged'
   diffAutoScroll.value = true
-  // 显示第一个选中文件的差异
+  // 显示第一个选中文件的差异；工作区视图并行加载真实 Git hunk 元数据。
   if (paths.length > 0) {
     const seq = ++diffRequestSeq
     startDiffLoading()
     try {
-      const diff = await getFileDiff(
-        repoPath.value,
-        paths[0],
-        fileViewMode.value === 'commit' ? currentCommitId.value : undefined,
-        selectedFileStaged.value,
-      )
+      const staged = selectedFileStaged.value
+      const commitId = fileViewMode.value === 'commit' ? currentCommitId.value : undefined
+      const [diff, hunks] = await Promise.all([
+        getFileDiff(repoPath.value, paths[0], commitId, staged),
+        fileViewMode.value === 'working-tree'
+          ? getFileHunks(repoPath.value, paths[0], staged)
+          : Promise.resolve(null),
+      ])
       if (seq === diffRequestSeq) {
         selectedFileDiff.value = diff
+        selectedFileHunks.value = hunks
         stopDiffLoading()
       }
     } catch (e) {
       if (seq === diffRequestSeq) {
         selectedFileDiff.value = null
+        selectedFileHunks.value = null
         stopDiffLoading()
       }
       console.error('Diff error:', e)
@@ -936,6 +966,7 @@ async function handleSelectFiles(paths: string[], area: 'staged' | 'working' = '
   } else {
     diffRequestSeq++
     selectedFileDiff.value = null
+    selectedFileHunks.value = null
     stopDiffLoading()
   }
 }
@@ -1042,6 +1073,32 @@ async function handleUnstageFiles(paths: string[]) {
   }
 }
 
+async function handleApplyHunks(direction: 'stage' | 'unstage', headers: string[]) {
+  const path = primarySelectedFile.value
+  const snapshot = selectedFileHunks.value
+  if (!repoPath.value || !path || !snapshot || isApplyingHunks.value || headers.length === 0) return
+  isApplyingHunks.value = true
+  try {
+    await applyHunks(
+      repoPath.value,
+      path,
+      snapshot.staged,
+      direction,
+      headers,
+      snapshot.fingerprint,
+    )
+    // hunk 操作只刷新文件状态与当前差异，保留选中文件和滚动位置。
+    fileStatuses.value = await getFileStatus(repoPath.value, false)
+    await refreshPrimaryDiff()
+  } catch (e: any) {
+    console.error('Hunk apply error:', e)
+    await refreshPrimaryDiff()
+    showToast(t('repository.hunkApplyFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  } finally {
+    isApplyingHunks.value = false
+  }
+}
+
 async function handleDiscardFiles(paths: string[]) {
   if (!repoPath.value || paths.length === 0) return
   try {
@@ -1068,6 +1125,7 @@ function requestCommitFiles(paths: string[]) {
     return
   }
   committingFiles.value = paths
+  amendLastCommit.value = false
   if (paths.length === 1) {
     commitMessage.value = t('repository.modifiedSingle', { name: paths[0].split(/[\\/]/).pop() })
   } else {
@@ -1095,6 +1153,7 @@ function handleCommitFromToolbar() {
     return
   }
   committingFiles.value = modified
+  amendLastCommit.value = false
   commitMessage.value = modified.length === 1
     ? t('repository.modifiedSingle', { name: modified[0].split(/[\\/]/).pop() })
     : t('repository.modifiedMultiple', { n: modified.length })
@@ -1129,16 +1188,22 @@ async function stageAndCommit(): Promise<boolean> {
     showToast(t('repository.filesVanished'), 'error')
     return false
   }
-  // 已在暂存区的文件不再 git add：MM 状态下再 add 会把工作区的新改动一并塞进 index，
-  // 与用户在「已暂存」区看到的快照不一致（所见即所提交）。只 add 尚未暂存的那部分。
-  const stagedSet = new Set(fileStatuses.value.filter(f => !!f.staged_status).map(f => f.path))
-  const filesToStage = (valid.length > 0 ? valid : committingFiles.value)
-    .filter(p => !stagedSet.has(p))
-  if (filesToStage.length > 0) {
-    await stageFiles(repoPath.value!, filesToStage)
+  if (amendLastCommit.value) {
+    // amend 只修改暂存区，不能自动 git add，否则会把未暂存的工作区改动一并带入。
+    await amendCommit(repoPath.value!, commitMessage.value.trim())
+  } else {
+    // 已在暂存区的文件不再 git add：MM 状态下再 add 会把工作区的新改动一并塞进 index，
+    // 与用户在「已暂存」区看到的快照不一致（所见即所提交）。只 add 尚未暂存的那部分。
+    const stagedSet = new Set(fileStatuses.value.filter(f => !!f.staged_status).map(f => f.path))
+    const filesToStage = (valid.length > 0 ? valid : committingFiles.value)
+      .filter(p => !stagedSet.has(p))
+    if (filesToStage.length > 0) {
+      await stageFiles(repoPath.value!, filesToStage)
+    }
+    await commitChanges(repoPath.value!, commitMessage.value.trim())
   }
-  await commitChanges(repoPath.value!, commitMessage.value.trim())
   commitMessage.value = ''
+  amendLastCommit.value = false
   showCommitDialog.value = false
   committingFiles.value = []
   await loadRepoData()
@@ -1248,6 +1313,27 @@ async function handleCommitAndPush() {
 function cancelCommit() {
   showCommitDialog.value = false
   committingFiles.value = []
+  amendLastCommit.value = false
+}
+
+function handleAmendLastCommit() {
+  if (!repoPath.value) {
+    showToast(t('repository.noRepoOpen'), 'error')
+    return
+  }
+  const latest = commits.value[0]
+  if (!latest) {
+    showToast(t('repository.amendNoCommit'), 'error')
+    return
+  }
+  if (conflictFiles.value.length > 0) {
+    showToast(t('repository.conflictCommitBlocked', { n: conflictFiles.value.length }), 'error')
+    return
+  }
+  committingFiles.value = []
+  commitMessage.value = latest.message
+  amendLastCommit.value = true
+  showCommitDialog.value = true
 }
 
 const isCheckingOut = ref(false)
@@ -1430,33 +1516,43 @@ async function handlePullStrategy(strategy: 'merge' | 'rebase') {
 // 重新拉取工作区状态，刷新冲突文件列表（冲突解决后用来确认还有没有遗留冲突）
 async function refreshConflictList() {
   if (!repoPath.value) return
+  const path = repoPath.value
   try {
-    fileStatuses.value = await getFileStatus(repoPath.value, false)
+    const [statuses, state] = await Promise.all([
+      getFileStatus(path, false),
+      getOperationState(path),
+    ])
+    if (repoPath.value !== path) return
+    fileStatuses.value = statuses
+    // stash pop 冲突只有 unmerged index，没有 MERGE_HEAD；解决并 git add 后
+    // 必须同步回 none，否则冲突条会永久残留。
+    applyOperationState(state)
   } catch (e) {
     console.error('刷新冲突列表失败:', e)
   }
 }
 
-// 冲突全部解决后：merge 提交合并结果 / rebase 继续变基
+// 冲突全部解决后：按真实操作类型继续 merge / rebase / cherry-pick / revert。
 async function finishPullResolve() {
   if (!repoPath.value) return
-  // 先刷新，确保没有遗留未解决的冲突文件
   await refreshConflictList()
   if (conflictFiles.value.length > 0) {
     showToast(t('repository.conflictResolveRemaining', { n: conflictFiles.value.length }), 'error')
     return
   }
+  if (operationState.value.kind === 'unmerged') {
+    showToast(t('repository.unmergedCannotContinue'), 'error')
+    return
+  }
   isPulling.value = true
   try {
-    if (pendingPullStrategy.value === 'rebase') {
-      await continueRebase(repoPath.value)
-    } else {
-      await finishMerge(repoPath.value)
-    }
+    const state = await continueOperation(repoPath.value)
+    applyOperationState(state)
     await loadRepoData()
-    pullConflictActive.value = false
-    // 冲突解决完成合并/变基后不再弹「拉取成功」toast（古哥 2026-10-21）：
-    // 冲突解决条消失 + 列表刷新已是完成反馈
+    if (state.kind !== 'none') {
+      await refreshConflictList()
+      showToast(t('repository.operationConflict', { n: Math.max(1, state.conflicts.length) }), 'error')
+    }
   } catch (e: any) {
     const msg = typeof e === 'string' ? e : e?.toString?.() || String(e)
     showToast(t('repository.pullFailed', { error: cleanGitError(msg) }), 'error')
@@ -1465,24 +1561,104 @@ async function finishPullResolve() {
   }
 }
 
-// 中止本次拉取产生的合并/变基，回退到拉取前状态
+// 中止当前合并/变基/拣选/还原，回退到操作前状态。
 async function abortPullResolve() {
   if (!repoPath.value) return
   isPulling.value = true
   try {
-    if (pendingPullStrategy.value === 'rebase') {
-      await abortRebase(repoPath.value)
-    } else {
-      await abortMerge(repoPath.value)
-    }
+    const state = await abortOperation(repoPath.value)
+    applyOperationState(state)
     await loadRepoData()
-    pullConflictActive.value = false
     showToast(t('repository.pullAborted'), 'success')
   } catch (e: any) {
     const msg = typeof e === 'string' ? e : e?.toString?.() || String(e)
     showToast(t('repository.pullFailed', { error: cleanGitError(msg) }), 'error')
   } finally {
     isPulling.value = false
+  }
+}
+
+// ===== 精细提交控制：reset / cherry-pick / revert =====
+function openResetDialog(target = '') {
+  if (!repoPath.value) {
+    showToast(t('repository.noRepoOpen'), 'error')
+    return
+  }
+  if (operationState.value.kind !== 'none') {
+    showToast(t('repository.operationInProgress'), 'error')
+    return
+  }
+  resetTarget.value = target || commits.value[0]?.id || 'HEAD'
+  resetMode.value = 'mixed'
+  showResetDialog.value = true
+}
+
+function cancelReset() {
+  showResetDialog.value = false
+  resetTarget.value = ''
+  resetMode.value = 'mixed'
+}
+
+async function confirmReset() {
+  if (!repoPath.value || !resetTarget.value.trim() || isResetting.value) return
+  isResetting.value = true
+  try {
+    await resetRepository(repoPath.value, resetTarget.value.trim(), resetMode.value)
+    showResetDialog.value = false
+    await loadRepoData()
+    showToast(t('repository.resetSuccess'), 'success')
+  } catch (e: any) {
+    console.error('Reset error:', e)
+    showToast(t('repository.resetFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  } finally {
+    isResetting.value = false
+  }
+}
+
+function applyOperationState(state: OperationState) {
+  operationState.value = state
+  pullConflictActive.value = state.kind !== 'none'
+}
+
+async function handleCherryPickCommit(commitId: string) {
+  if (!repoPath.value || isContinuingOperation.value) return
+  isContinuingOperation.value = true
+  try {
+    const state = await cherryPickCommit(repoPath.value, commitId)
+    applyOperationState(state)
+    if (state.kind === 'none') {
+      await loadRepoData()
+      showToast(t('repository.cherryPickSuccess'), 'success')
+    } else {
+      await refreshConflictList()
+      showToast(t('repository.operationConflict', { n: Math.max(1, state.conflicts.length) }), 'error')
+    }
+  } catch (e: any) {
+    console.error('Cherry-pick error:', e)
+    showToast(t('repository.cherryPickFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  } finally {
+    isContinuingOperation.value = false
+  }
+}
+
+async function handleRevertCommit(commitId: string) {
+  if (!repoPath.value || isContinuingOperation.value) return
+  isContinuingOperation.value = true
+  try {
+    const state = await revertCommit(repoPath.value, commitId)
+    applyOperationState(state)
+    if (state.kind === 'none') {
+      await loadRepoData()
+      showToast(t('repository.revertSuccess'), 'success')
+    } else {
+      await refreshConflictList()
+      showToast(t('repository.operationConflict', { n: Math.max(1, state.conflicts.length) }), 'error')
+    }
+  } catch (e: any) {
+    console.error('Revert error:', e)
+    showToast(t('repository.revertFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  } finally {
+    isContinuingOperation.value = false
   }
 }
 
@@ -1550,6 +1726,54 @@ async function handleStashDrop(stashRef: string) {
   } catch (e: any) {
     console.error('Stash drop error:', e)
     showToast(t('repository.stashDropFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  }
+}
+
+async function handleStashPop(stashRef: string) {
+  if (!repoPath.value) return
+  try {
+    await stashPop(repoPath.value, stashRef)
+    showToast(t('repository.stashPopSuccess'), 'success')
+    await loadRepoData()
+  } catch (e: any) {
+    console.error('Stash pop error:', e)
+    try {
+      applyOperationState(await getOperationState(repoPath.value))
+      await refreshConflictList()
+    } catch { /* 忽略状态刷新失败 */ }
+    showToast(t('repository.stashPopFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  }
+}
+
+function openStashRenameDialog(stash: StashEntry) {
+  stashRenameTarget.value = stash
+  stashRenameMessage.value = stash.message
+  showStashRenameDialog.value = true
+}
+
+function cancelStashRename() {
+  showStashRenameDialog.value = false
+  stashRenameTarget.value = null
+  stashRenameMessage.value = ''
+}
+
+async function confirmStashRename() {
+  if (!repoPath.value || !stashRenameTarget.value || isRenamingStash.value) return
+  const message = stashRenameMessage.value.trim()
+  if (!message) return
+  isRenamingStash.value = true
+  try {
+    await stashRename(repoPath.value, stashRenameTarget.value.stash_ref, message)
+    showStashRenameDialog.value = false
+    stashRenameTarget.value = null
+    stashRenameMessage.value = ''
+    await loadStashes()
+    showToast(t('repository.stashRenameSuccess'), 'success')
+  } catch (e: any) {
+    console.error('Stash rename error:', e)
+    showToast(t('repository.stashRenameFailed', { error: (typeof e === 'string' ? e : e?.toString?.() || String(e)) }), 'error')
+  } finally {
+    isRenamingStash.value = false
   }
 }
 
@@ -2040,9 +2264,17 @@ async function refreshFileStatusesAuto() {
     return
   }
   autoRefreshInFlight = true
+  const path = repoPath.value
   try {
+    // 外部终端也可能继续/放弃 cherry-pick、revert 等操作，自动刷新时同步真实状态，
+    // 避免按钮和冲突条停留在旧快照。
+    const [statuses, state] = await Promise.all([
+      getFileStatus(path, true),
+      getOperationState(path),
+    ])
+    if (repoPath.value !== path) return
+    applyOperationState(state)
     // 不做任何文件类型过滤：git 报什么就显示什么（新增/删除/修改一律展示）
-    const statuses = await getFileStatus(repoPath.value, true)
 
     // 内容比对（与返回顺序无关）：path→status 映射完全一致则不重写，
     // 避免 git status --porcelain 对 rename/conflict/untracked 的分组排序在不同
@@ -2085,14 +2317,19 @@ async function refreshPrimaryDiff() {
   diffAutoScroll.value = false // 自动刷新：保持差异面板滚动位置不变
   const seq = ++diffRequestSeq
   try {
-    const diff = await getFileDiff(repoPath.value, path, undefined, selectedFileStaged.value)
+    const [diff, hunks] = await Promise.all([
+      getFileDiff(repoPath.value, path, undefined, selectedFileStaged.value),
+      getFileHunks(repoPath.value, path, selectedFileStaged.value),
+    ])
     if (seq !== diffRequestSeq) return
     // 结构异常（如 Rust 端返回了不符合预期的 diff）直接保留旧 diff，
     // 避免把坏数据喂给 DiffViewer 触发渲染错误、进而因无 errorHandler 而整窗白屏
     if (!isValidDiff(diff)) return
-    // 内容未变化则跳过赋值，避免 DiffViewer 无谓重渲染
-    if (isSameDiff(selectedFileDiff.value, diff)) return
-    selectedFileDiff.value = diff
+    // 内容未变化则跳过赋值，避免 DiffViewer 无谓重渲染；hunk 指纹仍需单独更新。
+    if (!isSameDiff(selectedFileDiff.value, diff)) {
+      selectedFileDiff.value = diff
+    }
+    selectedFileHunks.value = hunks
   } catch (e) {
     if (seq !== diffRequestSeq) return
     // 自动刷新（diffAutoScroll=false）时即使读取失败也保留旧 diff，
@@ -2101,6 +2338,7 @@ async function refreshPrimaryDiff() {
     if (diffAutoScroll.value === false) return
     if (isSameDiff(selectedFileDiff.value, null)) return
     selectedFileDiff.value = null
+    selectedFileHunks.value = null
   }
 }
 
@@ -2209,6 +2447,9 @@ function handleMenuAction(payload: any) {
     case 'commit':
       handleCommitFromToolbar()
       break
+    case 'amend':
+      handleAmendLastCommit()
+      break
     case 'push':
       handlePush()
       break
@@ -2253,6 +2494,9 @@ function handleMenuAction(payload: any) {
       break
     case 'stash':
       handleStash()
+      break
+    case 'reset':
+      openResetDialog()
       break
     case 'toggle-theme':
       toggleTheme()
@@ -2482,6 +2726,8 @@ onBeforeUnmount(() => {
     switchingShown,
     selectedFiles,
     selectedFileDiff,
+    selectedFileHunks,
+    isApplyingHunks,
     selectedFileStaged,
     primarySelectedFile,
     firstScreenReady,
@@ -2505,6 +2751,17 @@ onBeforeUnmount(() => {
     commitMessage,
     committingFiles,
     isCommitting,
+    amendLastCommit,
+    showResetDialog,
+    resetTarget,
+    resetMode,
+    isResetting,
+    operationState,
+    isContinuingOperation,
+    showStashRenameDialog,
+    stashRenameTarget,
+    stashRenameMessage,
+    isRenamingStash,
     showDeleteDialog,
     projectToDelete,
     checkoutError,
@@ -2626,6 +2883,7 @@ onBeforeUnmount(() => {
     exitLogView,
     handleStageFiles,
     handleUnstageFiles,
+    handleApplyHunks,
     handleDiscardFiles,
     requestCommitFiles,
     handleCommitFromToolbar,
@@ -2636,6 +2894,12 @@ onBeforeUnmount(() => {
     handleCommit,
     handleCommitAndPush,
     cancelCommit,
+    handleAmendLastCommit,
+    openResetDialog,
+    cancelReset,
+    confirmReset,
+    handleCherryPickCommit,
+    handleRevertCommit,
     resetCommitViewState,
     handleCheckoutBranch,
     handleCheckoutForce,
@@ -2652,6 +2916,10 @@ onBeforeUnmount(() => {
     confirmStash,
     handleStashApply,
     handleStashDrop,
+    handleStashPop,
+    openStashRenameDialog,
+    cancelStashRename,
+    confirmStashRename,
     showToast,
     readSubmodulePanelVisible,
     beginPullProgress,
