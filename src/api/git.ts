@@ -184,6 +184,11 @@ export async function pullWithStrategy(repoPath: string, strategy: 'merge' | 're
   await invoke('pull_with_strategy', { repoPath, strategy })
 }
 
+/** 后台静默 fetch 所有远端；返回是否实际执行（无远端时为 false）。 */
+export async function fetchAllSilent(repoPath: string): Promise<boolean> {
+  return await invoke('fetch_all_silent', { repoPath })
+}
+
 export async function createBranch(repoPath: string, branchName: string): Promise<void> {
   await invoke('create_branch', { repoPath, branchName })
 }

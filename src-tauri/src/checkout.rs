@@ -476,6 +476,50 @@ pub(crate) async fn pull_branch(app: AppHandle, repo_path: String) -> Result<()>
     .map_err(|e| format!("拉取失败: {}", e))?
 }
 
+/// 后台静默 fetch：打开仓库后及定时同步远端引用，不推送进度事件、不弹错误。
+/// 返回是否真正执行了 fetch；无远程仓库时直接返回 false，避免网络等待和无效报错。
+#[command]
+pub(crate) async fn fetch_all_silent(repo_path: String) -> Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = git_write_guard();
+        {
+            let repo = Repository::open(&repo_path).map_err(|e| e.to_string())?;
+            let has_remote = repo.remotes().map_err(|e| e.to_string())?.len() > 0;
+            if !has_remote {
+                return Ok(false);
+            }
+        }
+
+        let auto_ssh = auto_ssh_key(&repo_path);
+        let mut cmd = git_command();
+        cmd.arg("-C")
+            .arg(&repo_path)
+            .args(["fetch", "--all", "--tags", "--prune", "--no-progress"])
+            .env("GIT_TERMINAL_PROMPT", "0");
+        if let Some((ssh_cmd, _)) = &auto_ssh {
+            cmd.env("GIT_SSH_COMMAND", ssh_cmd);
+        }
+        let output = cmd
+            .output()
+            .map_err(|e| format!("无法执行 git fetch 命令: {}", e))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "后台 fetch 失败".to_string()
+            } else {
+                stderr
+            });
+        }
+        // 仅恰好检测到一把默认私钥时持久化；与 pull/push 的成功路径保持一致。
+        if let Some((_, Some(key))) = &auto_ssh {
+            let _ = apply_ssh_key_config(&repo_path, key);
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|e| format!("后台 fetch 失败: {}", e))?
+}
+
 /// 分支分叉时按指定策略拉取：merge（`--no-ff` 生成合并提交）或 rebase（变基到远程之上）。
 /// 由前端「选择拉取方式」对话框触发。冲突时返回 `PULL_CONFLICT:` 前缀，供前端引导解决。
 #[command]
@@ -720,4 +764,88 @@ pub(crate) async fn add_remote(repo_path: String, name: String, url: String) -> 
     })
     .await
     .map_err(|e| format!("添加远程仓库失败: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_AUTO_FETCH_REPO: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_repo_dir(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let id = NEXT_AUTO_FETCH_REPO.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "snapgit-auto-fetch-{}-{}-{}-{}",
+            name,
+            std::process::id(),
+            unique,
+            id
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn git(path: &PathBuf, args: &[&str]) {
+        let output = run_git_output(path.to_str().unwrap(), args, "test git failed").unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn silent_fetch_skips_repositories_without_remotes() {
+        let path = temp_repo_dir("no-remote");
+        git(&path, &["init", "-b", "main"]);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert!(!runtime
+            .block_on(fetch_all_silent(path.to_str().unwrap().to_string()))
+            .unwrap());
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn silent_fetch_restores_remote_tracking_refs() {
+        let remote = temp_repo_dir("bare");
+        let local = temp_repo_dir("local");
+        git(&remote, &["init", "--bare", "-b", "main"]);
+        git(&local, &["init", "-b", "main"]);
+        git(&local, &["config", "user.name", "SnapGit Tests"]);
+        git(&local, &["config", "user.email", "tests@snapgit.local"]);
+        fs::write(local.join("file.txt"), "one\n").unwrap();
+        git(&local, &["add", "file.txt"]);
+        git(&local, &["commit", "-m", "initial"]);
+        git(
+            &local,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&local, &["push", "-u", "origin", "main"]);
+        let remote_ref = "refs/remotes/origin/main";
+        git(&local, &["update-ref", "-d", remote_ref]);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert!(runtime
+            .block_on(fetch_all_silent(local.to_str().unwrap().to_string()))
+            .unwrap());
+        git(&local, &["rev-parse", "--verify", remote_ref]);
+
+        let _ = fs::remove_dir_all(local);
+        let _ = fs::remove_dir_all(remote);
+    }
 }

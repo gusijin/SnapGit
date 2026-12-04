@@ -77,7 +77,7 @@ The **Submodules panel is hidden by default**. Enable it from **View → Submodu
 - **Repositories** — open, clone, initialize and scan local repos; recent-repository list and cached first-run scan for a fast start.
 - **Branches** — create, checkout, rename, merge, delete local / remote branches; ahead / behind counts; compare any two branches with unique commits and changed files; detached-HEAD awareness.
 - **Code archaeology** — per-line blame, follow-rename file history with historical diff preview, and branch-to-branch comparison.
-- **Commits & sync** — stage files, commit, commit-and-push, pull with merge / rebase strategy, non-fast-forward recovery with **Pull and Push**, push failure classification (credentials / SSH / non-ff), automatic fallback across all detected SSH private keys.
+- **Commits & sync** — stage files, commit, commit-and-push, pull with merge / rebase strategy, non-fast-forward recovery with **Pull and Push**, automatic silent fetch of all remotes on open and every 5 minutes, push failure classification (credentials / SSH / non-ff), automatic fallback across all detected SSH private keys.
 - **Diff viewer** — two-pane line-level diff with syntax highlighting, word-level changes, EOL mismatch hints, binary-file protection and a 100000-line cap for huge files; an editable diff window for quick fixes.
 - **Conflict resolution** — a three-pane merge editor (ours / working / theirs) with curved connectors, plus explicit finish-merge / continue-rebase / abort actions. Committing is blocked until conflicts are resolved.
 - **Submodules** — list, add, update, sync and remove, with initialization / pointer-change / dirty status.

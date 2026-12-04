@@ -169,6 +169,7 @@ fn main() {
             checkout_remote_branch,
             pull_branch,
             pull_with_strategy,
+            fetch_all_silent,
             finish_merge,
             continue_rebase,
             abort_merge,

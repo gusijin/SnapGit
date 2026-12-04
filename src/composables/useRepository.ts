@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { useI18n } from 'vue-i18n'
 import {
   getCommits, getBranches, getFileStatus, getInitialData, stageFiles, unstageFiles, discardFile, commitChanges,
-  checkoutBranch, pullBranch, pullWithStrategy, openRepository, initRepository, saveRecentRepository, openFolderDialog,
+  checkoutBranch, pullBranch, pullWithStrategy, fetchAllSilent, openRepository, initRepository, saveRecentRepository, openFolderDialog,
   scanProjects, getFileTree, getFileDiff, getFileHunks, applyHunks, getCommitFiles,
   createBranch, mergeBranch, renameBranch, checkoutRemoteBranch, checkoutTag,
   getUpstream, getRemotes, getRemoteUrl, pushChanges, deleteBranch, deleteRemoteBranch,
@@ -39,6 +39,8 @@ const SCANNED_PROJECTS_KEY = 'snapgit-scanned-projects'
 const SUBMODULE_PANEL_KEY = 'snapgit-show-submodules'
 // 「视图 → 标签」显隐偏好：与子模块面板一致，默认隐藏，切换后写入，重启保留
 const TAGS_PANEL_KEY = 'snapgit-show-tags'
+// 后台同步：打开仓库后执行一次，之后每 5 分钟静默 fetch 所有远端。
+const AUTO_FETCH_INTERVAL_MS = 5 * 60 * 1000
 
 // 判断操作系统：macOS 使用原生菜单栏，隐藏窗口内菜单栏
 // 优先使用 navigator.platform（更可靠），userAgent 作为后备
@@ -657,6 +659,8 @@ async function applyRepoInfo(path: string, info: { name: string; current_branch:
     console.warn('保存最近仓库失败（已忽略，前端列表不受影响）:', e)
   }
   await loadRepoData()
+  // 仓库打开后立即后台同步一次；不阻塞首屏，也不为无远端仓库产生错误提示。
+  void runAutoFetch(path)
 }
 
 /**
@@ -697,6 +701,8 @@ async function onRemoteAdded() {
   showAddRemoteDialog.value = false
   showToast(t('repository.remoteAdded', { name: 'origin' }), 'success')
   await loadUpstreamInfo()
+  // fetch 不改动工作区，添加远端后可立即建立远端引用，不重复触发拉取。
+  void runAutoFetch(repoPath.value)
 }
 
 /**
@@ -835,6 +841,26 @@ async function loadFullBranches(targetPath: string = repoPath.value) {
     console.error('加载全量分支信息失败:', e)
   } finally {
     fullBranchesInFlight = false
+  }
+}
+
+// 后台静默 fetch：网络失败不打扰用户，只在成功后刷新轻量分支信息（含当前分支 ahead/behind）。
+// 单飞 + 路径校验：切库期间旧请求不能污染新仓库状态，也不排队堆积网络请求。
+let autoFetchInFlight = false
+let autoFetchTimer: ReturnType<typeof setInterval> | null = null
+async function runAutoFetch(targetPath: string = repoPath.value) {
+  if (!targetPath || autoFetchInFlight) return
+  autoFetchInFlight = true
+  try {
+    const fetched = await fetchAllSilent(targetPath)
+    if (!fetched || repoPath.value !== targetPath) return
+    const full = await getBranches(targetPath, false)
+    if (repoPath.value === targetPath) branches.value = full
+  } catch (e) {
+    // 自动同步失败属于后台噪声：不 toast、不覆盖界面，用户手动拉取时仍会给出完整错误。
+    console.debug('后台 fetch 已跳过:', e)
+  } finally {
+    autoFetchInFlight = false
   }
 }
 
@@ -2660,6 +2686,7 @@ watch(repoPath, () => {
 
 onMounted(() => {
   setupMenuListener()
+  autoFetchTimer = setInterval(() => void runAutoFetch(), AUTO_FETCH_INTERVAL_MS)
   window.addEventListener('keydown', onAppShortcut)
   // 启动同步一次：恢复的语言/主题/面板偏好 + 真实语言列表 + 当前界面菜单文案
   syncNativeMenu()
@@ -2688,6 +2715,7 @@ onMounted(() => {
   if (lastRepo) {
     repoPath.value = lastRepo
     loadRepoData()
+    void runAutoFetch(lastRepo)
   } else if (hasCache && scannedProjects.value.length > 0) {
     // 缺口修复：有扫描缓存但没有 lastRepo（例如清了最近仓库记录、或首次扫描刚写完缓存），
     // 旧逻辑既不扫盘也不打开任何仓库 → 三个面板永远空着。这里自动打开列表里的第一个 Git 仓库，
@@ -2741,6 +2769,10 @@ onBeforeUnmount(() => {
   if (unlistenScanFound) {
     unlistenScanFound()
     unlistenScanFound = null
+  }
+  if (autoFetchTimer !== null) {
+    clearInterval(autoFetchTimer)
+    autoFetchTimer = null
   }
 })
   return {
