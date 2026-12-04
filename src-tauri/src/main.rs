@@ -19,6 +19,11 @@ use tauri::{
     WebviewWindowBuilder, Window,
 };
 
+// openssl 仅在 macOS/Linux 作为 vendored 依赖引入，为 git2/libgit2-sys 提供静态链接的 OpenSSL。
+// 显式引用以满足 cargo 的 unused_dependencies 检查，避免 clippy -D warnings 误报。
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use openssl as _;
+
 type Result<T> = std::result::Result<T, String>;
 mod git_core;
 

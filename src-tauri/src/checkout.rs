@@ -484,7 +484,7 @@ pub(crate) async fn fetch_all_silent(repo_path: String) -> Result<bool> {
         let _guard = git_write_guard();
         {
             let repo = Repository::open(&repo_path).map_err(|e| e.to_string())?;
-            let has_remote = repo.remotes().map_err(|e| e.to_string())?.len() > 0;
+            let has_remote = !repo.remotes().map_err(|e| e.to_string())?.is_empty();
             if !has_remote {
                 return Ok(false);
             }
@@ -770,7 +770,7 @@ pub(crate) async fn add_remote(repo_path: String, name: String, url: String) -> 
 mod tests {
     use super::*;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -793,7 +793,7 @@ mod tests {
         path
     }
 
-    fn git(path: &PathBuf, args: &[&str]) {
+    fn git(path: &Path, args: &[&str]) {
         let output = run_git_output(path.to_str().unwrap(), args, "test git failed").unwrap();
         assert!(
             output.status.success(),
