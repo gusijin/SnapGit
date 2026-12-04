@@ -46,10 +46,16 @@ mod tags;
 
 mod edit_menu;
 
+mod archaeology;
+
+mod compare;
+
 #[cfg(target_os = "macos")]
 mod native_menu;
 
+pub(crate) use archaeology::*;
 pub(crate) use checkout::*;
+pub(crate) use compare::*;
 pub(crate) use diff::*;
 pub(crate) use edit_menu::*;
 pub(crate) use git_core::*;
@@ -189,6 +195,11 @@ fn main() {
             scan_projects,
             get_file_tree,
             get_file_diff,
+            get_file_blame,
+            get_file_history,
+            get_file_history_diff,
+            compare_branches,
+            get_compare_file_diff,
             get_commit_files,
             get_conflict_file,
             read_working_file,

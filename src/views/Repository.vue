@@ -40,6 +40,7 @@ const {
   isScanning, fileTrees, loadingFileTree, switchingPath, switchingShown, selectedFiles, selectedFileDiff, selectedFileHunks, selectedFileStaged, isApplyingHunks: hunkLoading,
   primarySelectedFile, firstScreenReady, diffLoading, diffAutoScroll, fileViewMode, mainView, currentCommitId,
   commitFiles, displayedFiles, workingTreeCounts, repoName, leftPanelWidth, branchPanelFlex, fileListFlex,
+  detailRequest, branchComparison,
   diffAreaFlex, logAreaFlex, logPaneFlex, logDetailFlex, leftPanelCollapsed, logCollapsed, showCommitDialog,
   commitMessage, committingFiles, isCommitting, amendLastCommit, showDeleteDialog, projectToDelete, checkoutError,
   showResetDialog, resetTarget, resetMode, isResetting, operationState,
@@ -58,6 +59,7 @@ const {
   handleCheckoutRemote, handleCheckoutTag, handleStashApply, handleStashDrop, handleStashPop, openStashRenameDialog,
   cancelStashRename, confirmStashRename, onSubmoduleChanged, openSubmodule, handleSelectFiles,
   handleStageFiles, handleUnstageFiles, handleApplyHunks, requestCommitFiles, handleDiscardFiles, handleOpenFile, finishPullResolve, abortPullResolve,
+  showFileInsight, openBranchComparison, closeBranchComparison,
   openResetDialog, cancelReset, confirmReset, handleCherryPickCommit, handleRevertCommit,
   loadMoreCommits, handleSelectCommit, openCommitHistory, exitLogView, startResizeCenter, startResizeLogView,
   startResizeLogDetail, startResizeBranchPanel, startResizeLeftPanel, cancelCommit, handleCommitAndPush, handleCommit,
@@ -204,6 +206,7 @@ onMounted(() => {
           @stash-pop="handleStashPop"
           @stash-rename="openStashRenameDialog"
           @stash-drop="handleStashDrop"
+          @compare-branch="(target) => openBranchComparison(currentBranch, target)"
         />
 
         <!-- 子模块面板：defer-load 让它保持挂载但推迟 list_submodules（多个 git 子进程 +
@@ -261,6 +264,9 @@ onMounted(() => {
       :diff-loading="diffLoading"
       :file-view-mode="fileViewMode"
       :diff-auto-scroll="diffAutoScroll"
+      :detail-request="detailRequest"
+      :branch-comparison="branchComparison"
+      :branches="branches"
       @update:log-collapsed="logCollapsed = $event"
       @resize-center="startResizeCenter"
       @resize-log-view="startResizeLogView"
@@ -269,6 +275,10 @@ onMounted(() => {
       @stage-files="handleStageFiles"
       @unstage-files="handleUnstageFiles"
       @apply-hunks="handleApplyHunks"
+      @show-file-history="(payload) => showFileInsight(payload.path, 'history', payload.area)"
+      @show-blame="(payload) => showFileInsight(payload.path, 'blame', payload.area)"
+      @close-branch-compare="closeBranchComparison"
+      @open-commit="(id) => { closeBranchComparison(); openCommitHistory(id) }"
       @revert-commit="handleRevertCommit"
       @cherry-pick-commit="handleCherryPickCommit"
       @reset-to-commit="openResetDialog"

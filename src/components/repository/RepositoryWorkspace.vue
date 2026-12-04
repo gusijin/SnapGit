@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { Commit, FileDiff, FileHunkSnapshot, FileStatus, OperationKind } from '../../types'
 import FileList from '../FileList.vue'
-import DiffViewer from '../DiffViewer.vue'
 import LogView from '../LogView.vue'
+import FileDetailPanel from '../FileDetailPanel.vue'
+import BranchCompareView from '../BranchCompareView.vue'
+import type { Branch } from '../../types'
 
 defineProps<{
   mainView: 'worktree' | 'log'
@@ -32,6 +34,9 @@ defineProps<{
   diffLoading: boolean
   fileViewMode: 'working-tree' | 'commit'
   diffAutoScroll: boolean
+  detailRequest: { tab: 'diff' | 'blame' | 'history'; seq: number }
+  branchComparison: { base: string; target: string } | null
+  branches: Branch[]
 }>()
 
 const emit = defineEmits<{
@@ -58,6 +63,10 @@ const emit = defineEmits<{
   (event: 'exit-log'): void
   (event: 'toast', payload: { message: string; type: 'success' | 'error' }): void
   (event: 'tag-created'): void
+  (event: 'show-file-history', payload: { path: string; area: 'staged' | 'working' }): void
+  (event: 'show-blame', payload: { path: string; area: 'staged' | 'working' }): void
+  (event: 'close-branch-compare'): void
+  (event: 'open-commit', commitId: string): void
 }>()
 
 const updateCollapsed = (value: boolean) => emit('update:logCollapsed', value)
@@ -66,8 +75,24 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
 
 <template>
   <section class="center-panel">
+        <BranchCompareView
+          v-if="branchComparison"
+          :repo-path="repoPath"
+          :branches="branches"
+          :initial-base="branchComparison.base"
+          :initial-target="branchComparison.target"
+          :file-list-flex="fileListFlex"
+          :diff-area-flex="diffAreaFlex"
+          :log-pane-flex="logPaneFlex"
+          :log-detail-flex="logDetailFlex"
+          @close="emit('close-branch-compare')"
+          @resize-log-view="emit('resize-log-view', $event)"
+          @resize-log-detail="emit('resize-log-detail', $event)"
+          @toast="emit('toast', $event)"
+          @open-commit="emit('open-commit', $event)"
+        />
         <!-- 工作区视图（默认三段式：文件列表 / 差异 / 提交日志） -->
-        <template v-if="mainView === 'worktree'">
+        <template v-else-if="mainView === 'worktree'">
           <!-- 上部：修改的文件列表 -->
           <div class="file-list-area" :style="{ flex: fileListFlex }">
             <FileList 
@@ -87,13 +112,16 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
               @refresh="emit('refresh')"
               @resolve-conflicts="emit('resolve-conflicts')"
               @abort-conflicts="emit('abort-conflicts')"
+              @show-file-history="emit('show-file-history', $event)"
+              @show-blame="emit('show-blame', $event)"
             />
           </div>
           <!-- 拖拉分隔条 -->
           <div class="resize-handle" @mousedown="emit('resize-center', $event, 'file-diff')"></div>
           <!-- 中部：差异查看器 -->
           <div class="diff-area" :style="{ flex: diffAreaFlex }">
-            <DiffViewer 
+            <FileDetailPanel
+              :repo-path="repoPath"
               :diff="selectedFileDiff"
               :file-path="primarySelectedFile || ''"
               :loading="diffLoading"
@@ -102,7 +130,11 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
               :staged="selectedFileStaged"
               :hunk-snapshot="selectedFileHunks"
               :hunk-loading="hunkLoading"
+              :requested-tab="detailRequest.tab"
+              :request-seq="detailRequest.seq"
+              :revision="fileViewMode === 'commit' ? selectedCommitId : undefined"
               @apply-hunks="(direction, headers) => emit('apply-hunks', direction, headers)"
+              @open-commit="emit('open-commit', $event)"
             />
           </div>
           <!-- 拖拉分隔条 -->
@@ -165,16 +197,23 @@ const onSelectFiles = (paths: string[], area: 'staged' | 'working') => emit('sel
                   @select-files="onSelectFiles"
                   @open-file="emit('open-file', $event)"
                   @refresh="emit('refresh')"
+                  @show-file-history="emit('show-file-history', $event)"
+                  @show-blame="emit('show-blame', $event)"
                 />
               </div>
               <div class="resize-handle" @mousedown="emit('resize-log-detail', $event)"></div>
               <div class="diff-area" :style="{ flex: diffAreaFlex }">
-                <DiffViewer 
+                <FileDetailPanel
+                  :repo-path="repoPath"
                   :diff="selectedFileDiff"
                   :file-path="primarySelectedFile || ''"
                   :loading="diffLoading"
                   view-mode="commit"
                   :auto-scroll="diffAutoScroll"
+                  :revision="selectedCommitId"
+                  :requested-tab="detailRequest.tab"
+                  :request-seq="detailRequest.seq"
+                  @open-commit="emit('open-commit', $event)"
                 />
               </div>
             </div>

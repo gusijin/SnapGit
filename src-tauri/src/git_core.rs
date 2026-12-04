@@ -104,6 +104,40 @@ pub(crate) fn resolve_repo_relative_path(repo_path: &str, file_path: &str) -> Re
     Ok(candidate)
 }
 
+/// 校验 Git 相对路径，仅做词法处理：历史路径和树路径不要求当前磁盘存在。
+/// Windows 分隔符统一为 `/`，并拒绝绝对路径、盘符前缀、NUL 与 `..` 逃逸。
+pub(crate) fn validate_git_path_text(file_path: &str) -> Result<String> {
+    if file_path.trim().is_empty() || file_path.contains('\0') {
+        return Err("文件路径不能为空或包含 NUL".to_string());
+    }
+    let normalized = file_path.replace('\\', "/");
+    if normalized.starts_with('/') || Path::new(file_path).is_absolute() {
+        return Err("文件路径必须是仓库内的相对路径".to_string());
+    }
+
+    let mut parts = Vec::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err("文件路径不能离开仓库目录".to_string());
+        }
+        if parts.is_empty()
+            && part.len() >= 2
+            && part.as_bytes()[1] == b':'
+            && part.as_bytes()[0].is_ascii_alphabetic()
+        {
+            return Err("文件路径不能包含 Windows 盘符前缀".to_string());
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return Err("文件路径不能为空".to_string());
+    }
+    Ok(parts.join("/"))
+}
+
 /// 取仓库实例：优先复用缓存（remove 出所有权），否则新建，保留 git2::Error 错误码。
 /// 调用方用完必须 return_repo 归还；需要区分 NOT_A_REPO 等错误类型的场景用这个版本。
 pub(crate) fn open_repo_raw(repo_path: &str) -> std::result::Result<git2::Repository, git2::Error> {
@@ -175,6 +209,63 @@ pub(crate) fn run_git_output(
     })
 }
 
+/// 与 run_git_output 相同，但限制 stdout 读取量，防止 blame 等文本命令占用过多内存。
+pub(crate) fn run_git_output_limited(
+    repo_path: &str,
+    args: &[&str],
+    context: &str,
+    max_stdout: usize,
+) -> Result<std::process::Output> {
+    use std::io::Read;
+
+    let mut child = git_command()
+        .arg("-C")
+        .arg(repo_path)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {}", context, e))?;
+    let stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut stderr = Vec::new();
+        if let Some(mut reader) = stderr_pipe {
+            let _ = reader.read_to_end(&mut stderr);
+        }
+        stderr
+    });
+    let mut stdout = Vec::new();
+    if let Some(mut reader) = child.stdout.take() {
+        reader
+            .by_ref()
+            .take((max_stdout + 1) as u64)
+            .read_to_end(&mut stdout)
+            .map_err(|e| format!("{}: 读取 Git 输出失败: {}", context, e))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("{}: 等待 Git 退出失败: {}", context, e))?;
+    let stderr = stderr_thread.join().unwrap_or_default();
+    if stdout.len() > max_stdout {
+        return Err(format!("{}: 输出超过 {} 字节限制", context, max_stdout));
+    }
+    if status.success() {
+        return Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        });
+    }
+    let stderr = String::from_utf8_lossy(&stderr);
+    let stdout = String::from_utf8_lossy(&stdout);
+    let msg = format!("{}{}", stderr, stdout);
+    Err(if msg.trim().is_empty() {
+        context.to_string()
+    } else {
+        format!("{}: {}", context, msg.trim())
+    })
+}
+
 /// 通过 stdin 向 Git 传递 patch 等二进制内容，避免临时文件与 shell 转义。
 pub(crate) fn run_git_with_stdin(
     repo_path: &str,
@@ -222,6 +313,55 @@ pub(crate) fn resolve_commit_id(repo: &Repository, revision: &str) -> Result<git
         .and_then(|obj| obj.peel_to_commit())
         .map(|commit| commit.id())
         .map_err(|e| format!("无法解析提交 {}: {}", revision, e))
+}
+
+/// `git diff --name-status -z` / `diff-tree --name-status -z` 的一条记录。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GitNameStatus {
+    pub(crate) status: String,
+    pub(crate) path: String,
+    pub(crate) old_path: Option<String>,
+}
+
+/// 解析 NUL 分隔的 name-status 输出；R/C 记录依次包含旧路径和新路径。
+pub(crate) fn parse_name_status_z(output: &[u8]) -> Result<Vec<GitNameStatus>> {
+    let fields: Vec<&[u8]> = output.split(|b| *b == 0).collect();
+    let mut entries = Vec::new();
+    let mut index = 0;
+    while index < fields.len() {
+        let field = fields[index];
+        index += 1;
+        if field.is_empty() {
+            continue;
+        }
+        let status = String::from_utf8_lossy(field).to_string();
+        let code = status.as_bytes().first().copied().unwrap_or_default();
+        if !matches!(code, b'A' | b'M' | b'D' | b'R' | b'T' | b'C') {
+            return Err(format!("无法解析 Git 文件状态: {}", status));
+        }
+        if index >= fields.len() || fields[index].is_empty() {
+            return Err("Git 文件状态缺少路径".to_string());
+        }
+        let first_path = String::from_utf8_lossy(fields[index]).to_string();
+        index += 1;
+        let (path, old_path) = if matches!(code, b'R' | b'C') {
+            if index >= fields.len() || fields[index].is_empty() {
+                return Err("Git 重命名状态缺少新路径".to_string());
+            }
+            // `--name-status -z` 的重命名记录顺序是旧路径、新路径。
+            let new_path = String::from_utf8_lossy(fields[index]).to_string();
+            index += 1;
+            (new_path, Some(first_path))
+        } else {
+            (first_path, None)
+        };
+        entries.push(GitNameStatus {
+            status,
+            path,
+            old_path,
+        });
+    }
+    Ok(entries)
 }
 
 /// 构造 git CLI 子进程命令（可指定可执行文件路径）。

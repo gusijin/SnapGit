@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Branch, StashEntry } from '../types'
 import { getUpstream, checkRemoteBranchDeletable } from '../api/git'
-import { GitBranch, GitBranchPlus, ArrowUpFromLine, ArrowDownToLine, GitMerge, Pencil, Download, Archive, ArchiveRestore, Sparkles, Trash2, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { GitBranch, GitBranchPlus, ArrowUpFromLine, ArrowDownToLine, GitMerge, GitCompareArrows, Pencil, Download, Archive, ArchiveRestore, Sparkles, Trash2, ChevronDown, ChevronRight } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -21,7 +21,7 @@ const emit = defineEmits([
   'checkout-branch', 'checkout-fast-forward', 'checkout-force', 'checkout-cancel',
   'create-branch', 'merge-branch', 'rename-branch', 'push-branch', 'pull-branch',
   'checkout-remote', 'stash-apply', 'stash-pop', 'stash-rename', 'stash-drop', 'delete-branch', 'delete-remote-branch',
-  'load-full-branches',
+  'load-full-branches', 'compare-branch',
 ])
 
 const checkoutErrorDialogVisible = ref(false)
@@ -302,6 +302,12 @@ async function confirmDelete() {
   }
 }
 
+function handleCompare() {
+  const branch = contextMenu.value.branch
+  if (branch) emit('compare-branch', branch.name)
+  closeContextMenu()
+}
+
 // 合并 / 推送
 function handleMerge() {
   const branch = contextMenu.value.branch
@@ -448,6 +454,11 @@ defineExpose({ openCreateDialog })
         :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
         @click.stop
       >
+        <div v-if="!contextMenu.branch.is_current" class="menu-item" @click="handleCompare">
+          <GitCompareArrows :size="14" class="menu-icon" />
+          <span>{{ t('branchPanel.compareWithCurrent') }}</span>
+        </div>
+        <div v-if="!contextMenu.branch.is_current" class="menu-separator"></div>
         <!-- 远程分支：检出（本地创建跟踪分支） -->
         <template v-if="contextMenu.branch.is_remote">
           <div

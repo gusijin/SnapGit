@@ -232,3 +232,43 @@ pub(crate) struct SubmoduleInfo {
 pub(crate) struct RecentRepositories {
     pub(crate) repos: Vec<RepositoryInfo>,
 }
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct BlameLine {
+    pub(crate) line_number: usize,
+    pub(crate) content: String,
+    pub(crate) commit_id: String,
+    pub(crate) author: String,
+    pub(crate) author_time: i64,
+    pub(crate) summary: String,
+    pub(crate) is_uncommitted: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct FileHistoryEntry {
+    pub(crate) id: String,
+    pub(crate) message: String,
+    pub(crate) author: String,
+    pub(crate) date: String,
+    pub(crate) parents: Vec<String>,
+    pub(crate) path: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct ComparedFile {
+    pub(crate) path: String,
+    pub(crate) old_path: Option<String>,
+    pub(crate) status: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct BranchCompareResult {
+    pub(crate) base_commit_id: String,
+    pub(crate) target_commit_id: String,
+    pub(crate) merge_base_commit_id: Option<String>,
+    pub(crate) ahead: usize,
+    pub(crate) behind: usize,
+    pub(crate) commits: Vec<Commit>,
+    pub(crate) files: Vec<ComparedFile>,
+    pub(crate) has_more_commits: bool,
+}

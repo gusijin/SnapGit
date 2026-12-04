@@ -75,7 +75,8 @@ The **Submodules panel is hidden by default**. Enable it from **View → Submodu
 
 - **Free & activation-free** — open source under Apache-2.0; no account, no license key, no trial, no paid tier. Every feature works right after installation.
 - **Repositories** — open, clone, initialize and scan local repos; recent-repository list and cached first-run scan for a fast start.
-- **Branches** — create, checkout, rename, merge, delete local / remote branches; ahead / behind counts; detached-HEAD awareness.
+- **Branches** — create, checkout, rename, merge, delete local / remote branches; ahead / behind counts; compare any two branches with unique commits and changed files; detached-HEAD awareness.
+- **Code archaeology** — per-line blame, follow-rename file history with historical diff preview, and branch-to-branch comparison.
 - **Commits & sync** — stage files, commit, commit-and-push, pull with merge / rebase strategy, non-fast-forward recovery with **Pull and Push**, push failure classification (credentials / SSH / non-ff), automatic fallback across all detected SSH private keys.
 - **Diff viewer** — two-pane line-level diff with syntax highlighting, word-level changes, EOL mismatch hints, binary-file protection and a 100000-line cap for huge files; an editable diff window for quick fixes.
 - **Conflict resolution** — a three-pane merge editor (ours / working / theirs) with curved connectors, plus explicit finish-merge / continue-rebase / abort actions. Committing is blocked until conflicts are resolved.

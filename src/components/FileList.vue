@@ -5,7 +5,7 @@ import type { FileStatus, OperationKind } from '../types'
 // 文件类型图标映射统一从共享工具引入（与仓库面板文件树共用一套，保证风格一致）
 import { getFileIcon } from '../utils/fileIcons'
 import {
-  CheckCircle2, Check, Plus, Trash2, RefreshCw, Files, Undo2,
+  CheckCircle2, Check, Plus, Trash2, RefreshCw, Files, Undo2, History, Fingerprint,
 } from 'lucide-vue-next'
 
 interface Props {
@@ -26,7 +26,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const emit = defineEmits(['select-files', 'stage-files', 'unstage-files', 'commit-files', 'discard-files', 'open-file', 'refresh', 'resolve-conflicts', 'abort-conflicts'])
+const emit = defineEmits(['select-files', 'stage-files', 'unstage-files', 'commit-files', 'discard-files', 'open-file', 'refresh', 'resolve-conflicts', 'abort-conflicts', 'show-file-history', 'show-blame'])
 
 // 文件所属区域决定差异数据的来源：staged = HEAD vs index，working = index vs 工作区。
 // MM（暂存后又改了工作区）会同时出现在两个区，靠这个标记区分单击/右键作用于哪一半。
@@ -433,6 +433,17 @@ const hasConflicts = computed(() => conflictCount.value > 0)
             <span v-else>{{ t('fileList.discardThis') }}</span>
           </div>
           <div class="menu-divider"></div>
+        </template>
+        <template v-if="rightClickFile">
+          <div class="menu-divider"></div>
+          <div class="menu-item" @click="emit('show-blame', { path: rightClickFile.path, area: rightClickArea }); closeContextMenu()">
+            <Fingerprint :size="14" class="menu-icon" />
+            <span>{{ t('fileList.showBlame') }}</span>
+          </div>
+          <div class="menu-item" @click="emit('show-file-history', { path: rightClickFile.path, area: rightClickArea }); closeContextMenu()">
+            <History :size="14" class="menu-icon" />
+            <span>{{ t('fileList.showFileHistory') }}</span>
+          </div>
         </template>
         <div class="menu-item" @click="handleRefresh">
           <RefreshCw :size="14" class="menu-icon" />

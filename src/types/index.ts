@@ -132,6 +132,42 @@ export interface FileHunkSnapshot {
   is_oversized: boolean
 }
 
+export interface BlameLine {
+  line_number: number
+  content: string
+  commit_id: string
+  author: string
+  author_time: number
+  summary: string
+  is_uncommitted: boolean
+}
+
+export interface FileHistoryEntry {
+  id: string
+  message: string
+  author: string
+  date: string
+  parents: string[]
+  path: string
+}
+
+export interface ComparedFile {
+  path: string
+  old_path: string | null
+  status: string
+}
+
+export interface BranchCompareResult {
+  base_commit_id: string
+  target_commit_id: string
+  merge_base_commit_id: string | null
+  ahead: number
+  behind: number
+  commits: Commit[]
+  files: ComparedFile[]
+  has_more_commits: boolean
+}
+
 export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type OperationKind = 'none' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'unmerged'
 

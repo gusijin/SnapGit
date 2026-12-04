@@ -431,6 +431,57 @@ pub(crate) fn blob_lines(blob: &git2::Blob) -> (Vec<String>, bool, Option<String
     )
 }
 
+/// 两个 Git tree 间的单文件差异，统一二进制、10 万行上限与 EOL 语义。
+pub(crate) fn build_tree_file_diff(
+    repo: &Repository,
+    old_tree: &git2::Tree,
+    new_tree: &git2::Tree,
+    old_path: &str,
+    new_path: &str,
+) -> FileDiff {
+    let (old_content, old_binary, eol_expected) = file_content_from_tree(repo, old_tree, old_path);
+    let (new_content, new_binary, eol_actual) = file_content_from_tree(repo, new_tree, new_path);
+    build_file_diff_from_contents(
+        old_content,
+        new_content,
+        old_binary,
+        new_binary,
+        eol_actual,
+        eol_expected,
+    )
+}
+
+/// 统一的差异构建规则：二进制清空内容，超过 10 万行时跳过 LCS。
+pub(crate) fn build_file_diff_from_contents(
+    old_content: Vec<String>,
+    new_content: Vec<String>,
+    old_binary: bool,
+    new_binary: bool,
+    eol_actual: Option<String>,
+    eol_expected: Option<String>,
+) -> FileDiff {
+    let is_binary = old_binary || new_binary;
+    const MAX_DIFF_LINES: usize = 100_000;
+    let (old_content, new_content, lines, is_oversized) = if is_binary {
+        (Vec::new(), Vec::new(), Vec::new(), false)
+    } else if old_content.len() > MAX_DIFF_LINES || new_content.len() > MAX_DIFF_LINES {
+        (old_content, new_content, Vec::new(), true)
+    } else {
+        let lines = lcs_diff(&old_content, &new_content);
+        (old_content, new_content, lines, false)
+    };
+
+    FileDiff {
+        old_content,
+        new_content,
+        lines,
+        is_binary,
+        is_oversized,
+        eol_actual,
+        eol_expected,
+    }
+}
+
 #[command]
 pub(crate) async fn get_file_diff(
     repo_path: String,

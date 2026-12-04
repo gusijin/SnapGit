@@ -19,6 +19,10 @@ interface Props {
   staged?: boolean
   hunkSnapshot?: FileHunkSnapshot | null
   hunkLoading?: boolean
+  oldLabel?: string
+  newLabel?: string
+  active?: boolean
+  embeddedHeader?: boolean
 }
 
 const props = defineProps<Props>()
@@ -478,6 +482,7 @@ function onRulerClick(e: MouseEvent) {
 
 // 快捷键只在差异面板之外无输入焦点时接管：主窗口的搜索框/提交框正在输入时不能抢键
 function onDiffKey(e: KeyboardEvent) {
+  if (props.active === false) return
   const el = e.target as HTMLElement | null
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
   if (hunks.value.length === 0) return
@@ -570,12 +575,24 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
     : []
   return markChangedTokens(tokenizeLine(text, lang.value), ranges)
 }
+
+// 标题栏被 FileDetailPanel 合并后，仍由其提供导航和 hunk 暂存入口。
+defineExpose({
+  fileName,
+  eolLabel,
+  canApplyHunks,
+  selectedHunkCount: computed(() => selectedHunkHeaders.value.size),
+  hunkCount: computed(() => hunks.value.length),
+  navLabel,
+  applySelectedHunks,
+  stepHunk,
+})
 </script>
 
 <template>
   <!-- @contextmenu.prevent：差异面板内禁用右键，不弹出任何菜单 -->
   <div class="diff-viewer" @contextmenu.prevent>
-    <div class="panel-header">
+    <div v-if="!embeddedHeader" class="panel-header">
       <GitCompare :size="13" class="header-icon" />
       <span>{{ t('diffViewer.title') }}</span>
       <span v-if="filePath" class="file-title">{{ fileName() }}</span>
@@ -639,12 +656,12 @@ function sideTokens(line: DiffLine, side: 'left' | 'right'): StyledToken[] {
       <div class="diff-table-header">
         <div class="header-side">
           <History :size="12" class="side-icon" />
-          <span class="header-title">{{ viewMode === 'commit' ? t('diffViewer.oldParentCommit') : (staged ? t('diffViewer.oldHead') : t('diffViewer.oldIndex')) }}</span>
+          <span class="header-title">{{ oldLabel || (viewMode === 'commit' ? t('diffViewer.oldParentCommit') : (staged ? t('diffViewer.oldHead') : t('diffViewer.oldIndex'))) }}</span>
         </div>
         <div class="header-divider"></div>
         <div class="header-side">
           <Pencil :size="12" class="side-icon" />
-          <span class="header-title">{{ viewMode === 'commit' ? t('diffViewer.newThisCommit') : (staged ? t('diffViewer.newStaged') : t('diffViewer.newWorkingTree')) }}</span>
+          <span class="header-title">{{ newLabel || (viewMode === 'commit' ? t('diffViewer.newThisCommit') : (staged ? t('diffViewer.newStaged') : t('diffViewer.newWorkingTree'))) }}</span>
         </div>
       </div>
 

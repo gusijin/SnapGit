@@ -128,6 +128,9 @@ const selectedFileStaged = ref(false)
 const mainView = ref<'worktree' | 'log'>('worktree')
 const currentCommitId = ref<string>('')
 const commitFiles = ref<FileStatus[]>([])
+// 文件详情页签与分支比较都是独立视图状态，不污染工作区/提交历史选择。
+const detailRequest = ref<{ tab: 'diff' | 'blame' | 'history'; seq: number }>({ tab: 'diff', seq: 0 })
+const branchComparison = ref<{ base: string; target: string } | null>(null)
 const displayedFiles = computed(() =>
   fileViewMode.value === 'commit' ? commitFiles.value : fileStatuses.value
 )
@@ -911,6 +914,8 @@ async function loadProjectFileTree(projectPath: string) {
 
 async function handleSelectFileFromTree(filePath: string) {
   if (!repoPath.value) return
+  branchComparison.value = null
+  detailRequest.value = { tab: 'diff', seq: detailRequest.value.seq + 1 }
   selectedFiles.value = [filePath]
   selectedFileStaged.value = false
   diffAutoScroll.value = true
@@ -933,7 +938,15 @@ async function handleSelectFileFromTree(filePath: string) {
 
 async function handleSelectFiles(paths: string[], area: 'staged' | 'working' = 'working') {
   if (!repoPath.value) return
+  // 普通文件选择始终回到实时差异页；右键 Blame/历史入口随后再覆盖目标页签。
+  detailRequest.value = { tab: 'diff', seq: detailRequest.value.seq + 1 }
+  const previousPath = primarySelectedFile.value
   selectedFiles.value = paths
+  if (paths[0] && paths[0] !== previousPath) {
+    // 新文件请求期间不能把旧文件内容挂在新文件名下。
+    selectedFileDiff.value = null
+    selectedFileHunks.value = null
+  }
   // 提交历史视图没有暂存区概念，强制走工作区/提交差异
   selectedFileStaged.value = fileViewMode.value === 'working-tree' && area === 'staged'
   diffAutoScroll.value = true
@@ -969,6 +982,30 @@ async function handleSelectFiles(paths: string[], area: 'staged' | 'working' = '
     selectedFileHunks.value = null
     stopDiffLoading()
   }
+}
+
+async function showFileInsight(filePath: string, tab: 'blame' | 'history', area: 'staged' | 'working' = 'working') {
+  if (!repoPath.value || !filePath) return
+  branchComparison.value = null
+  await handleSelectFiles([filePath], area)
+  detailRequest.value = { tab, seq: detailRequest.value.seq + 1 }
+}
+
+function openBranchComparison(base: string, target: string) {
+  if (!repoPath.value || !base || !target) return
+  if (base === target) {
+    showToast(t('compare.sameBranch'), 'error')
+    return
+  }
+  mainView.value = 'worktree'
+  fileViewMode.value = 'working-tree'
+  currentCommitId.value = ''
+  commitFiles.value = []
+  branchComparison.value = { base, target }
+}
+
+function closeBranchComparison() {
+  branchComparison.value = null
 }
 
 async function handleOpenFile(file: FileStatus) {
@@ -2467,11 +2504,13 @@ function handleMenuAction(payload: any) {
       showCheckoutBranch.value = true
       break
     case 'show-working-tree':
+      branchComparison.value = null
       if (mainView.value === 'worktree') break
       mainView.value = 'worktree'
       refreshAll()
       break
     case 'show-log':
+      branchComparison.value = null
       if (mainView.value === 'log') break
       mainView.value = 'log'
       break
@@ -2614,6 +2653,11 @@ watch(mainView, (view) => {
   leftPanelCollapsed.value = view === 'log'
 })
 
+watch(repoPath, () => {
+  branchComparison.value = null
+  detailRequest.value = { tab: 'diff', seq: detailRequest.value.seq + 1 }
+})
+
 onMounted(() => {
   setupMenuListener()
   window.addEventListener('keydown', onAppShortcut)
@@ -2737,6 +2781,8 @@ onBeforeUnmount(() => {
     mainView,
     currentCommitId,
     commitFiles,
+    detailRequest,
+    branchComparison,
     displayedFiles,
     workingTreeCounts,
     repoName,
@@ -2874,6 +2920,9 @@ onBeforeUnmount(() => {
     loadProjectFileTree,
     handleSelectFileFromTree,
     handleSelectFiles,
+    showFileInsight,
+    openBranchComparison,
+    closeBranchComparison,
     handleOpenFile,
     openCommitHistory,
     fileNameOf,

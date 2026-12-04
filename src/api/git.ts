@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Commit, Branch, FileStatus, InitialData, RepositoryInfo, ScannedProject, FileTreeNode, FileDiff, FileHunkSnapshot, OperationState, ResetMode, ConflictFile, StashEntry, SubmoduleInfo, TagInfo, RemoteTagInfo } from '../types'
+import type { Commit, Branch, FileStatus, InitialData, RepositoryInfo, ScannedProject, FileTreeNode, FileDiff, FileHunkSnapshot, OperationState, ResetMode, ConflictFile, StashEntry, SubmoduleInfo, TagInfo, RemoteTagInfo, BlameLine, FileHistoryEntry, BranchCompareResult } from '../types'
 
 /**
  * 首屏合并请求：一次 IPC 并发取回当前分支 / 分支列表 / 提交日志 / 变更文件快扫。
@@ -35,6 +35,26 @@ export async function removeRecentRepository(path: string): Promise<void> {
 
 export async function getCommits(repoPath: string, limit: number = 50, skip: number = 0): Promise<Commit[]> {
   return await invoke('get_commits', { repoPath, limit, skip })
+}
+
+export async function getFileBlame(repoPath: string, filePath: string, revision?: string): Promise<BlameLine[]> {
+  return await invoke('get_file_blame', { repoPath, filePath, revision: revision || null })
+}
+
+export async function getFileHistory(repoPath: string, filePath: string, limit = 100, skip = 0, revision?: string): Promise<FileHistoryEntry[]> {
+  return await invoke('get_file_history', { repoPath, filePath, limit, skip, revision: revision || null })
+}
+
+export async function getFileHistoryDiff(repoPath: string, filePath: string, commitId: string): Promise<FileDiff> {
+  return await invoke('get_file_history_diff', { repoPath, filePath, commitId })
+}
+
+export async function compareBranches(repoPath: string, baseRef: string, targetRef: string): Promise<BranchCompareResult> {
+  return await invoke('compare_branches', { repoPath, baseRef, targetRef })
+}
+
+export async function getCompareFileDiff(repoPath: string, filePath: string, oldPath: string | null, baseRef: string, targetRef: string): Promise<FileDiff> {
+  return await invoke('get_compare_file_diff', { repoPath, filePath, oldPath, baseRef, targetRef })
 }
 
 export async function getBranches(repoPath: string, full: boolean = false): Promise<Branch[]> {
