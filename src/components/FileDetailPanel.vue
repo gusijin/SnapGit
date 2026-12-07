@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Fingerprint, GitCompare, History, X, ExternalLink, ChevronUp, ChevronDown, Plus, Minus } from 'lucide-vue-next'
 import DiffViewer from './DiffViewer.vue'
 import { getFileBlame, getFileHistory, getFileHistoryDiff } from '../api/git'
+import { fileLang, tokenizeLine } from '../syntaxHighlight'
 import type { BlameLine, FileDiff, FileHistoryEntry, FileHunkSnapshot } from '../types'
 
 type DetailTab = 'diff' | 'blame' | 'history'
@@ -71,6 +72,26 @@ const shortId = (id: string) => id.slice(0, 7)
 const formatTime = (seconds: number | string) => {
   const value = Number(seconds)
   return Number.isFinite(value) ? new Date(value * 1000).toLocaleString() : ''
+}
+
+// 追溯首列用紧凑时间（YYYY-MM-DD HH:mm），完整时间与提交信息放进 title。
+function formatBlameTime(seconds: number | string) {
+  const value = Number(seconds)
+  if (!Number.isFinite(value) || value <= 0) return ''
+  const d = new Date(value * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function blameTitle(line: BlameLine) {
+  if (line.is_uncommitted) return `${t('fileDetail.uncommitted')} · ${line.summary || ''}`.trim()
+  return `${formatTime(line.author_time)} · ${shortId(line.commit_id)} · ${line.author}${line.summary ? ' · ' + line.summary : ''}`
+}
+
+// 语法高亮与差异对比共用同一套 tokenizeLine / .tok-* 配色。
+const blameLang = computed(() => fileLang(props.filePath))
+function blameTokens(line: BlameLine) {
+  return tokenizeLine(line.content || ' ', blameLang.value)
 }
 
 function resetDetailState() {
@@ -298,12 +319,22 @@ onBeforeUnmount(() => window.removeEventListener('resize', measureBlame))
         <div v-else ref="blameViewport" class="blame-viewport" tabindex="0" @scroll="onBlameScroll" @keydown="onBlameKeydown">
           <div class="blame-spacer" :style="{ height: blameTopPad + 'px' }"></div>
           <div v-for="line in visibleBlameLines" :key="line.line_number" class="blame-row" :title="line.summary">
-            <button type="button" class="blame-commit" :disabled="line.is_uncommitted" @click="!line.is_uncommitted && emit('open-commit', line.commit_id)">
-              {{ line.is_uncommitted ? t('fileDetail.uncommitted') : shortId(line.commit_id) }}
+            <button
+              type="button"
+              class="blame-time"
+              :disabled="line.is_uncommitted"
+              :title="blameTitle(line)"
+              @click="!line.is_uncommitted && emit('open-commit', line.commit_id)"
+            >
+              {{ line.is_uncommitted ? t('fileDetail.uncommitted') : formatBlameTime(line.author_time) }}
             </button>
             <span class="blame-author" :title="`${line.author} · ${formatTime(line.author_time)}`">{{ line.author }}</span>
             <span class="blame-line-no">{{ line.line_number }}</span>
-            <code class="blame-code">{{ line.content || ' ' }}</code>
+            <code class="blame-code"><span
+              v-for="(tk, ti) in blameTokens(line)"
+              :key="ti"
+              :class="'tok-' + tk.type"
+            >{{ tk.text }}</span></code>
           </div>
           <div class="blame-spacer" :style="{ height: blameBottomPad + 'px' }"></div>
         </div>
@@ -349,13 +380,23 @@ onBeforeUnmount(() => window.removeEventListener('resize', measureBlame))
 .detail-error span { flex: 1; min-width: 0; white-space: pre-wrap; }
 .detail-error button { padding: 2px 7px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .blame-viewport { height: 100%; overflow: auto; outline: none; padding: 6px 0; box-sizing: border-box; font-family: var(--font-mono); }
-.blame-row { display: grid; grid-template-columns: 78px minmax(70px, 140px) 42px minmax(0, 1fr); align-items: center; height: 20px; font-size: 11px; line-height: 20px; }
+.blame-row { display: grid; grid-template-columns: 118px minmax(70px, 140px) 42px minmax(0, 1fr); align-items: center; height: 20px; font-size: 11px; line-height: 20px; }
 .blame-row:hover { background: var(--bg-hover); }
-.blame-commit { height: 20px; padding: 0 6px; border: 0; background: transparent; color: var(--accent-text); font: inherit; text-align: left; cursor: pointer; }
-.blame-commit:disabled { color: var(--text-tertiary); cursor: default; }
+.blame-time { height: 20px; padding: 0 6px; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.blame-time:hover:not(:disabled) { color: var(--accent-text); }
+.blame-time:disabled { color: var(--text-tertiary); cursor: default; }
 .blame-author { padding: 0 6px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blame-line-no { padding-right: 8px; color: var(--text-tertiary); text-align: right; user-select: none; }
 .blame-code { padding-left: 8px; color: var(--text-primary); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* 语法高亮 token 颜色与 DiffViewer 保持一致（--syntax-* 随主题切换），只着色不铺背景 */
+.tok-keyword  { color: var(--syntax-keyword); }
+.tok-string   { color: var(--syntax-string); }
+.tok-comment  { color: var(--syntax-comment); font-style: italic; }
+.tok-number   { color: var(--syntax-number); }
+.tok-function { color: var(--syntax-function); }
+.tok-type     { color: var(--syntax-type); }
+.tok-constant { color: var(--syntax-constant); }
+.tok-plain    { color: var(--text-primary); }
 .blame-spacer { pointer-events: none; }
 .history-list { height: 100%; overflow: auto; padding: 4px 0; }
 .history-row { display: grid; grid-template-columns: 58px minmax(0, 1fr) 100px 130px; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 3px 8px; border: 0; background: transparent; color: var(--text-primary); font-size: 11px; text-align: left; cursor: pointer; }
