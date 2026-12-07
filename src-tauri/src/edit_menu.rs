@@ -59,19 +59,25 @@ pub(crate) async fn open_edit_window(
                 .initialization_script(&script);
 
         #[cfg(target_os = "macos")]
-        let builder =
+        let builder = {
+            // 新窗口直接按当前主题取原生标题栏颜色，避免深色主题下先闪一条浅色。
+            let dark = app
+                .state::<crate::NativeThemeState>()
+                .dark
+                .load(std::sync::atomic::Ordering::Relaxed);
             tauri::WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("editor.html".into()))
                 .title("SnapGit - 文件编辑")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(700.0, 500.0)
                 .resizable(true)
                 // macOS: Transparent 标题栏样式（原生透明标题栏，本身可拖拽），
-                // 用窗口背景色 (= 应用头部色 #e2e8f0) 染成与应用头部一致，视觉无缝；
+                // 用窗口背景色 (= 应用头部色) 染成与应用头部一致，视觉无缝；
                 // 不使用 Overlay 以免 fullsize 内容视图截走顶部事件、导致无法拖拽窗口。
                 .title_bar_style(TitleBarStyle::Transparent)
                 .hidden_title(true)
-                .background_color(tauri::window::Color::from((226, 232, 240, 255)))
-                .initialization_script(&script);
+                .background_color(crate::native_titlebar_color(dark))
+                .initialization_script(&script)
+        };
 
         // Windows：编辑窗口与主窗口保持一致，绕开 GPU 渲染挂起导致的白屏。
         // 仅在 Windows 生效；macOS 分支下这条语句不参与编译，Linux 同理忽略。

@@ -863,6 +863,19 @@ defineExpose({ openCreateDialog })
   font-weight: 600;
 }
 
+/* macOS/WKWebView 滚动条是覆盖式、不占布局宽度：沿用 Windows 的
+   scrollbar-gutter:stable 会在右侧空出约 16px 槽，而 overflow-x:hidden 又把行背景
+   裁在槽内边缘，选中行右边就留一条空白。macOS 关掉常驻槽，并去掉行的 -8px 补偿，
+   行背景铺满整行；padding-right 仍是 18px，徽章/按钮位置与 Windows 对齐。 */
+.is-macos .panel-content {
+  scrollbar-gutter: auto;
+}
+
+.is-macos .group-title,
+.is-macos .branch-item {
+  margin-right: 0;
+}
+
 /* 远程分支比本地淡一级（--text-tertiary），不再用 --text-muted：浅色主题下几乎看不清 */
 .branch-item.remote {
   color: var(--text-tertiary);

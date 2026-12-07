@@ -67,8 +67,8 @@
   --bg-empty: #25334a;            /* 空白代码区域 */
   --bg-empty-grid: rgba(148, 163, 184, 0.16);  /* 空白区域斜线 */
   /* 18px 行高必须容纳整数个斜纹周期，否则逐行绘制时行缝处相位跳变。
-     6.364px × √2 = 9px，正好两轮一行，斜线跨行连成直线。 */
-  --bg-empty-stripes: repeating-linear-gradient(135deg, transparent 0 5.364px, var(--bg-empty-grid) 5.364px 6.364px);
+     4.243px × √2 = 6px，正好三轮一行，斜线跨行连成直线；线宽 0.6px 更细更密。 */
+  --bg-empty-stripes: repeating-linear-gradient(135deg, transparent 0 3.643px, var(--bg-empty-grid) 3.643px 4.243px);
 
   --border-color: #0f172a;
   --border-light: #1e293b;
@@ -141,8 +141,8 @@
   --bg-empty: #f1f5f9;            /* 空白代码区域 */
   --bg-empty-grid: rgba(100, 116, 139, 0.16);  /* 空白区域斜线 */
   /* 18px 行高必须容纳整数个斜纹周期，否则逐行绘制时行缝处相位跳变。
-     6.364px × √2 = 9px，正好两轮一行，斜线跨行连成直线。 */
-  --bg-empty-stripes: repeating-linear-gradient(135deg, transparent 0 5.364px, var(--bg-empty-grid) 5.364px 6.364px);
+     4.243px × √2 = 6px，正好三轮一行，斜线跨行连成直线；线宽 0.6px 更细更密。 */
+  --bg-empty-stripes: repeating-linear-gradient(135deg, transparent 0 3.643px, var(--bg-empty-grid) 3.643px 4.243px);
 
   --border-color: #e2e8f0;
   --border-light: #f1f5f9;

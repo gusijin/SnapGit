@@ -7,7 +7,7 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::command;
@@ -25,6 +25,43 @@ use tauri::{
 use openssl as _;
 
 type Result<T> = std::result::Result<T, String>;
+
+/// 前端当前主题。macOS 原生标题栏不随 CSS 变量切换，需据此同步窗口背景色。
+pub(crate) struct NativeThemeState {
+    pub(crate) dark: AtomicBool,
+}
+
+/// macOS 原生标题栏条带色，对齐 TitleBar.vue 的 --bg-tertiary：
+/// 浅色 #e2e8f0，深色 #334155。
+#[cfg(target_os = "macos")]
+pub(crate) fn native_titlebar_color(dark: bool) -> tauri::window::Color {
+    if dark {
+        tauri::window::Color::from((51, 65, 85, 255))
+    } else {
+        tauri::window::Color::from((226, 232, 240, 255))
+    }
+}
+
+/// 前端主题初始化/切换时调用：记录偏好并同步所有窗口的原生标题栏颜色。
+#[command]
+// 必须与 generate_handler! 同模块：私有可见性可避免 Tauri 给包装宏加 #[macro_export]，
+// 否则宏会在 crate 根重复定义（E0255）。
+fn set_native_theme(app: AppHandle, dark: bool) -> Result<()> {
+    app.state::<NativeThemeState>()
+        .dark
+        .store(dark, Ordering::Relaxed);
+
+    #[cfg(target_os = "macos")]
+    {
+        let color = native_titlebar_color(dark);
+        for window in app.webview_windows().values() {
+            let _ = window.set_background_color(Some(color));
+        }
+    }
+
+    Ok(())
+}
+
 mod git_core;
 
 mod models;
@@ -80,11 +117,17 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
+            // 主题状态必须在窗口创建前注册：新建编辑窗口时按已保存主题取原生标题栏颜色。
+            app.manage(NativeThemeState {
+                dark: AtomicBool::new(false),
+            });
+
             // 主窗口：macOS 保留系统标题栏（红黄绿交通灯），其余平台无边框 +
             // 前端自定义标题栏（TitleBar.vue）。conf.json 不再定义此窗口，避免
             // decorations:false 误把 macOS 交通灯也关掉（与编辑窗口保持一致的平台区分）。
             // macOS 用 Transparent 标题栏样式：原生透明标题栏，本身可拖拽（无需前端拖拽区），
-            // 用窗口背景色 (= 应用头部色 #e2e8f0) 把原生标题栏染成与应用头部一致，视觉无缝。
+            // 用窗口背景色 (= 应用头部色) 把原生标题栏染成与应用头部一致，视觉无缝；
+            // 切主题时前端调用 set_native_theme 重设该颜色（原生标题栏不跟随 CSS）。
             // 不使用 Overlay：Overlay 的 fullsize 内容视图会把顶部事件截走、且 hidden_title 后
             // 不响应拖拽，导致窗口无法拖动。
             #[cfg(target_os = "macos")]
@@ -95,7 +138,7 @@ fn main() {
                     .resizable(true)
                     .title_bar_style(TitleBarStyle::Transparent)
                     .hidden_title(true)
-                    .background_color(tauri::window::Color::from((226, 232, 240, 255)))
+                    .background_color(native_titlebar_color(false))
                     .build()?;
 
             #[cfg(not(target_os = "macos"))]
@@ -241,6 +284,7 @@ fn main() {
             abort_operation,
             stash_pop,
             stash_rename,
+            set_native_theme,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
