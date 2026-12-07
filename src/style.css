@@ -67,8 +67,9 @@
   --bg-empty: #25334a;            /* 空白代码区域 */
   --bg-empty-grid: rgba(148, 163, 184, 0.16);  /* 空白区域斜线 */
   /* 18px 行高必须容纳整数个斜纹周期，否则逐行绘制时行缝处相位跳变。
-     4.243px × √2 = 6px，正好三轮一行，斜线跨行连成直线；线宽 0.6px 更细更密。 */
-  --bg-empty-stripes: repeating-linear-gradient(135deg, transparent 0 3.643px, var(--bg-empty-grid) 3.643px 4.243px);
+     6px 方砖、每砖一条 45° 细线：18px 行高正好 3 砖，跨行连续。
+     用 SVG 平铺代替 CSS 渐变，避免 WKWebView 在 mask 层上把渐变周期放大成大斜带。 */
+  --bg-empty-stripes: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' viewBox='0 0 6 6'%3E%3Cpath d='M0 6L6 0' stroke='%2394a3b8' stroke-opacity='0.16' stroke-width='1'/%3E%3C/svg%3E");
 
   --border-color: #0f172a;
   --border-light: #1e293b;
@@ -141,8 +142,9 @@
   --bg-empty: #f1f5f9;            /* 空白代码区域 */
   --bg-empty-grid: rgba(100, 116, 139, 0.16);  /* 空白区域斜线 */
   /* 18px 行高必须容纳整数个斜纹周期，否则逐行绘制时行缝处相位跳变。
-     4.243px × √2 = 6px，正好三轮一行，斜线跨行连成直线；线宽 0.6px 更细更密。 */
-  --bg-empty-stripes: repeating-linear-gradient(135deg, transparent 0 3.643px, var(--bg-empty-grid) 3.643px 4.243px);
+     6px 方砖、每砖一条 45° 细线：18px 行高正好 3 砖，跨行连续。
+     用 SVG 平铺代替 CSS 渐变，避免 WKWebView 在 mask 层上把渐变周期放大成大斜带。 */
+  --bg-empty-stripes: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' viewBox='0 0 6 6'%3E%3Cpath d='M0 6L6 0' stroke='%2364748b' stroke-opacity='0.16' stroke-width='1'/%3E%3C/svg%3E");
 
   --border-color: #e2e8f0;
   --border-light: #f1f5f9;
