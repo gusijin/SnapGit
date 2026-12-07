@@ -718,6 +718,8 @@ async function loadRepoData(withFullBranches = false) {
   if (!repoPath.value) return
   // 固定本次加载的目标路径：异步回调里用它做「期间是否已切库」校验，避免旧仓库数据覆盖新仓库
   const path = repoPath.value
+  // 切库时丢弃上一仓库的分支计数缓存；同库刷新则保留，供阶段 2 轻量数据补齐徽章。
+  resetBranchCountsForPath(path)
   // 首屏门闩：任一关键数据回来就开，不再"全回来才开"，也没有 5 秒兜底。
   // 门闩只用于抑制启动瞬间的自动刷新 / 推迟子模块挂载，不再阻塞任何数据展示。
   firstScreenReady.value = false
@@ -758,7 +760,7 @@ async function loadRepoData(withFullBranches = false) {
         if (repoPath.value !== path) return
         if (data.current_branch !== null) currentBranch.value = data.current_branch
         if (data.branches !== null) {
-          branches.value = data.branches
+          branches.value = applyBranchCounts(data.branches)
           currentBranch.value = data.branches.find(b => b.is_current)?.name || currentBranch.value
         }
         branchListReady.value = true
@@ -805,10 +807,11 @@ async function loadRepoData(withFullBranches = false) {
           pullConflictActive.value = state.kind !== 'none'
         })
         .catch(() => {})
-      // 全量 ahead/behind（逐分支图遍历，最重）：首屏与切库不再主动拉，
-      // 改为用户点刷新或展开本地分支分组时按需补全（loadFullBranches）。
-      // 当前分支的 ahead/behind 仍由阶段 2 的 getBranches(false) 计算，不受影响。
-      if (withFullBranches) loadFullBranches(path)
+      // 全量 ahead/behind（逐分支图遍历，最重）放在 idle 后台跑：不阻塞首屏，
+      // 但打开仓库后未选中的本地分支也会自动显示上传/下拉数量。
+      // withFullBranches 保留为兼容参数（refreshAll 仍传 true），行为已统一。
+      void withFullBranches
+      loadFullBranches(path)
       // 工作区状态弹窗：补齐上游跟踪分支与远程地址（此时 currentBranch 已校准）
       loadUpstreamInfo()
     }
@@ -826,21 +829,58 @@ async function loadRepoData(withFullBranches = false) {
   }
 }
 
-// 按需补齐全部分支的 ahead/behind（逐分支图遍历，最重的一项）。
-// 首屏/切库不再调用；用户点刷新或展开本地分支分组时才触发。
-// 单飞：并发触发只跑一次，避免重复图遍历。
-let fullBranchesInFlight = false
+// 非当前分支的 ahead/behind 缓存。
+// getInitialData / getBranches(false) 为保首屏速度只算当前分支，其余分支为 0；
+// 用这份缓存补齐轻量结果，避免未选中分支的徽章在每次刷新时被冲掉或闪烁。
+// 只在 full=true 成功后更新，切库时按 path 清空。
+let branchCountsPath = ''
+let branchCounts = new Map<string, { ahead: number; behind: number }>()
+
+function resetBranchCountsForPath(path: string) {
+  if (branchCountsPath === path) return
+  branchCountsPath = path
+  branchCounts = new Map()
+}
+
+function applyBranchCounts(list: Branch[]): Branch[] {
+  if (branchCounts.size === 0) return list
+  return list.map(b => {
+    if (b.is_remote || b.is_current) return b
+    const prev = branchCounts.get(b.name)
+    return prev ? { ...b, ahead: prev.ahead, behind: prev.behind } : b
+  })
+}
+
+function rememberBranchCounts(list: Branch[]) {
+  for (const b of list) {
+    if (!b.is_remote && !b.is_current) {
+      branchCounts.set(b.name, { ahead: b.ahead, behind: b.behind })
+    }
+  }
+}
+
+// 后台补齐全部分支的 ahead/behind（逐分支图遍历，最重的一项）。
+// 首屏仍走轻量数据，阶段 3 的 idle 后台任务无条件触发，
+// 这样未选中的本地分支也能显示上传/下拉数量。
+// 单飞按仓库隔离：同一仓库并发只跑一次，切库时新仓库仍可立即发起。
+let fullBranchesInFlightPath = ''
 async function loadFullBranches(targetPath: string = repoPath.value) {
-  if (!targetPath || fullBranchesInFlight) return
-  fullBranchesInFlight = true
+  if (!targetPath || fullBranchesInFlightPath === targetPath) return
+  fullBranchesInFlightPath = targetPath
   try {
     const full = await getBranches(targetPath, true)
-    if (repoPath.value === targetPath) branches.value = full
+    if (repoPath.value !== targetPath) return
+    if (branchCountsPath !== targetPath) {
+      branchCountsPath = targetPath
+      branchCounts = new Map()
+    }
+    rememberBranchCounts(full)
+    branches.value = full
     perfMark('全量 ahead/behind 完成（分支徽章已补齐）')
   } catch (e) {
     console.error('加载全量分支信息失败:', e)
   } finally {
-    fullBranchesInFlight = false
+    if (fullBranchesInFlightPath === targetPath) fullBranchesInFlightPath = ''
   }
 }
 
@@ -854,8 +894,10 @@ async function runAutoFetch(targetPath: string = repoPath.value) {
   try {
     const fetched = await fetchAllSilent(targetPath)
     if (!fetched || repoPath.value !== targetPath) return
-    const full = await getBranches(targetPath, false)
-    if (repoPath.value === targetPath) branches.value = full
+    const light = await getBranches(targetPath, false)
+    // 轻量结果只算当前分支；非当前分支沿用后台全量补齐的缓存，
+    // 否则每次自动 fetch 都会把其它分支的徽章清零。
+    if (repoPath.value === targetPath) branches.value = applyBranchCounts(light)
   } catch (e) {
     // 自动同步失败属于后台噪声：不 toast、不覆盖界面，用户手动拉取时仍会给出完整错误。
     console.debug('后台 fetch 已跳过:', e)

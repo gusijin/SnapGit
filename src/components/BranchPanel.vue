@@ -63,8 +63,8 @@ const expanded = reactive<{ local: boolean; remote: boolean; stash: boolean }>({
 
 function toggleGroup(key: 'local' | 'remote' | 'stash') {
   expanded[key] = !expanded[key]
-  // 首屏/切库只加载轻量分支数据（仅当前分支算 ahead/behind）。
-  // 用户点本地分支分组 = 关注分支详情，此刻才拉全量补齐其余分支徽章。
+  // 分支徽章已由打开仓库后的 idle 后台任务全量补齐；
+  // 点本地分组顺带刷新一次，让 fetch 之后的数量也能及时更新。
   if (key === 'local') emit('load-full-branches')
 }
 
@@ -371,11 +371,16 @@ defineExpose({ openCreateDialog })
             <span v-if="branch.behind > 0" class="behind-badge" :title="t('branchPanel.behindTitle', { n: branch.behind })">
               ↓{{ branch.behind }}
             </span>
+            <!-- 当前分支也保留「切换」按钮的同宽槽位：ahead/behind 徽章统一停在按钮左侧，
+                 不会顶到行最右边、与切换按钮位置重合。 -->
             <button
-              v-if="!branch.is_current"
               class="checkout-btn"
+              :class="{ 'checkout-slot-only': branch.is_current }"
               :title="t('branchPanel.checkoutTitle')"
-              @click.stop="checkout(branch.name)"
+              :disabled="branch.is_current"
+              :aria-hidden="branch.is_current || undefined"
+              :tabindex="branch.is_current ? -1 : 0"
+              @click.stop="!branch.is_current && checkout(branch.name)"
             >{{ t('branchPanel.checkout') }}</button>
           </div>
         </div>
@@ -923,6 +928,12 @@ defineExpose({ openCreateDialog })
 .checkout-btn:hover {
   background-color: var(--bg-active);
   color: var(--brand-primary);
+}
+
+/* 当前分支：按钮不可见但保留占位，让徽章与非当前分支排在同一列。 */
+.checkout-btn.checkout-slot-only {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .empty {
