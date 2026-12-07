@@ -59,10 +59,13 @@ function hideHint() {
 }
 
 function isProjectExpanded(path: string): boolean {
-  return expandedPaths.value.has(path)
+  // 仓库内容（文件树）只属于当前选中的仓库；其余仓库即使留有展开记录也不渲染。
+  return isActive(path) && expandedPaths.value.has(path)
 }
 
 function toggleProjectExpand(project: ScannedProject) {
+  // 只有选中仓库有展开入口（箭头也只渲染在选中项上），这里再做一道守卫。
+  if (!isActive(project.path)) return
   const path = project.path
   const newSet = new Set(expandedPaths.value)
   if (newSet.has(path)) {
@@ -90,23 +93,28 @@ function isSwitching(project: ScannedProject): boolean {
   return props.switchingPath === project.path && props.switchingShown
 }
 
-// 文件树相关
+// 文件树相关：目录展开状态按「仓库 + 路径」隔离，避免不同仓库同名目录互相串味
+function nodeKey(projectPath: string, nodePath: string): string {
+  return projectPath + '::' + nodePath
+}
+
 function getFileTree(projectPath: string): FileTreeNode[] {
   return props.fileTrees[projectPath] || []
 }
 
-function toggleFileNodeExpand(path: string) {
+function toggleFileNodeExpand(projectPath: string, nodePath: string) {
+  const key = nodeKey(projectPath, nodePath)
   const newSet = new Set(expandedFileNodes.value)
-  if (newSet.has(path)) {
-    newSet.delete(path)
+  if (newSet.has(key)) {
+    newSet.delete(key)
   } else {
-    newSet.add(path)
+    newSet.add(key)
   }
   expandedFileNodes.value = newSet
 }
 
-function isFileNodeExpanded(path: string): boolean {
-  return expandedFileNodes.value.has(path)
+function isFileNodeExpanded(projectPath: string, nodePath: string): boolean {
+  return expandedFileNodes.value.has(nodeKey(projectPath, nodePath))
 }
 
 interface FlatNode {
@@ -127,7 +135,7 @@ function getFlatNodes(projectPath: string): FlatNode[] {
 
     for (const node of sorted) {
       result.push({ node, depth })
-      if (node.is_dir && expandedFileNodes.value.has(node.path) && node.children) {
+      if (node.is_dir && isFileNodeExpanded(projectPath, node.path) && node.children) {
         walk(node.children, depth + 1)
       }
     }
@@ -148,10 +156,10 @@ function getFileStatusColor(status: string | undefined): string {
   }
 }
 
-function selectFile(node: FileTreeNode) {
-  if (!node.is_dir) {
-    emit('select-file', node.path)
-  }
+function selectFile(node: FileTreeNode, projectPath: string) {
+  // 只有选中仓库的内容可交互；文件差异永远按当前 repoPath 读取，不能混进别的仓库路径。
+  if (node.is_dir || !isActive(projectPath)) return
+  emit('select-file', node.path)
 }
 
 // 右键菜单
@@ -261,7 +269,9 @@ onUnmounted(() => {
             @mousemove="moveHint($event)"
             @mouseleave="hideHint"
           >
+            <!-- 展开箭头只属于选中的仓库；未选中项用等宽占位保持仓库名对齐 -->
             <span
+              v-if="isActive(project.path)"
               class="expand-icon"
               @click.stop="toggleProjectExpand(project)"
             >
@@ -270,6 +280,7 @@ onUnmounted(() => {
                 :size="12"
               />
             </span>
+            <span v-else class="expand-placeholder"></span>
             <Folder v-if="!isSwitching(project)" class="project-icon" :size="14" />
             <Loader2 v-else class="project-icon switching-spinner" :size="14" />
             <span class="project-name">{{ project.name }}</span>
@@ -292,19 +303,19 @@ onUnmounted(() => {
                 :style="{ paddingLeft: (item.depth * 16 + 28) + 'px' }"
               >
                 <template v-if="item.node.is_dir">
-                  <span class="file-expand-icon" @click.stop="toggleFileNodeExpand(item.node.path)">
+                  <span class="file-expand-icon" @click.stop="toggleFileNodeExpand(project.path, item.node.path)">
                     <component
-                      :is="isFileNodeExpanded(item.node.path) ? ChevronDown : ChevronRight"
+                      :is="isFileNodeExpanded(project.path, item.node.path) ? ChevronDown : ChevronRight"
                       :size="11"
                     />
                   </span>
-                  <span class="dir-icon-small" @click.stop="toggleFileNodeExpand(item.node.path)">
+                  <span class="dir-icon-small" @click.stop="toggleFileNodeExpand(project.path, item.node.path)">
                     <component
-                      :is="isFileNodeExpanded(item.node.path) ? FolderOpen : Folder"
+                      :is="isFileNodeExpanded(project.path, item.node.path) ? FolderOpen : Folder"
                       :size="12"
                     />
                   </span>
-                  <span class="node-name dir-name" @click.stop="toggleFileNodeExpand(item.node.path)">
+                  <span class="node-name dir-name" @click.stop="toggleFileNodeExpand(project.path, item.node.path)">
                     {{ item.node.name }}
                   </span>
                 </template>
@@ -318,7 +329,7 @@ onUnmounted(() => {
                   <span
                     class="node-name file-name"
                     :style="{ backgroundColor: getFileStatusColor(fileStatusMap.get(item.node.path)) ? getFileStatusColor(fileStatusMap.get(item.node.path)) + '33' : 'transparent' }"
-                    @click="selectFile(item.node)"
+                    @click="selectFile(item.node, project.path)"
                   >
                     {{ item.node.name }}
                     <span
@@ -470,7 +481,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  /* 左侧留白 8px → 4px：缩小箭头左边的空隙，行内其余间距不变 */
+  padding: 6px 8px 6px 4px;
   cursor: pointer;
   transition: background-color 0.15s;
   font-size: 12px;
@@ -488,6 +500,15 @@ onUnmounted(() => {
   color: var(--text-bright);
 }
 
+/* 未选中仓库的箭头占位：与 .expand-icon 同尺寸但不可交互，仓库名保持对齐 */
+.expand-placeholder {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  /* 抵消 .project-item 的 gap，只缩箭头右侧空隙，不改箭头本身尺寸 */
+  margin-right: -4px;
+}
+
 /* 展开箭头：lucide Chevron 组件，flex 居中对齐（不再依赖 emoji 的 font-size） */
 .expand-icon {
   display: inline-flex;
@@ -495,6 +516,8 @@ onUnmounted(() => {
   justify-content: center;
   width: 14px;
   height: 14px;
+  /* 与占位一致：右侧空隙 6px → 2px */
+  margin-right: -4px;
   color: var(--text-tertiary);
   flex-shrink: 0;
   cursor: pointer;
