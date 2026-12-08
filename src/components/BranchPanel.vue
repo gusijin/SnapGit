@@ -371,8 +371,7 @@ defineExpose({ openCreateDialog })
             <span v-if="branch.behind > 0" class="behind-badge" :title="t('branchPanel.behindTitle', { n: branch.behind })">
               ↓{{ branch.behind }}
             </span>
-            <!-- 当前分支也保留「切换」按钮的同宽槽位：ahead/behind 徽章统一停在按钮左侧，
-                 不会顶到行最右边、与切换按钮位置重合。 -->
+            <!-- ahead/behind 徽章紧跟分支名称；「切换」按钮靠 margin-left:auto 留在行最右。 -->
             <button
               class="checkout-btn"
               :class="{ 'checkout-slot-only': branch.is_current }"
@@ -886,7 +885,9 @@ defineExpose({ openCreateDialog })
 }
 
 .branch-name {
-  flex: 1;
+  /* 按名称内容定宽，不抢占剩余空间——ahead/behind 徽章才能紧跟名称右侧。
+     剩余空间由 .checkout-btn 的 margin-left:auto 吸收，按钮仍固定在行最右。 */
+  flex: 0 1 auto;
   /* flex item 默认 min-width:auto，遇到没有断点机会的超长分支名（一长串 ASCII / hash）会拒绝收缩，
      把整行撑出容器；面板拖窄时尤其明显。min-width:0 允许收缩，
      overflow-wrap:anywhere 让它在任意字符处换行，而不是溢出或被裁。 */
@@ -922,6 +923,8 @@ defineExpose({ openCreateDialog })
    rest = 透明底 + 品牌蓝字（表意"可操作"）；hover = 浅蓝底(--bg-active) + 品牌蓝字（与 stash-btn 完全一致）。
    圆角 4px 与 stash-btn / .btn 对齐，不用胶囊。 */
 .checkout-btn {
+  /* 吸收行内剩余空间，固定在行最右；名称与徽章则紧贴左侧。 */
+  margin-left: auto;
   padding: 2px 8px;
   font-size: 10px;
   font-weight: 500;
@@ -943,7 +946,7 @@ defineExpose({ openCreateDialog })
   color: var(--brand-primary);
 }
 
-/* 当前分支：按钮不可见但保留占位，让徽章与非当前分支排在同一列。 */
+/* 当前分支：按钮不可见但保留占位，行内几何与其它分支一致。 */
 .checkout-btn.checkout-slot-only {
   visibility: hidden;
   pointer-events: none;
