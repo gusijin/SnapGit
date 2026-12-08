@@ -813,6 +813,10 @@ export default {
   logView: {
     backToWorkspace: '返回工作区',
     logTitle: '提交日志',
+    copy: '复制',
+    copied: '已复制',
+    copyFailed: '复制失败：当前环境不支持剪贴板 API',
+    copyOneLine: '{message} {author} {date}',
     createTag: '创建标签',
     cherryPick: '拣选此提交到当前分支',
     revert: '还原此提交',

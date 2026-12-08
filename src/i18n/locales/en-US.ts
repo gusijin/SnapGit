@@ -811,6 +811,10 @@ export default {
   logView: {
     backToWorkspace: 'Back to working tree',
     logTitle: 'Commit Log',
+    copy: 'Copy',
+    copied: 'Copied',
+    copyFailed: 'Copy failed: clipboard API not supported in this environment',
+    copyOneLine: '{message} {author} {date}',
     createTag: 'Create tag',
     cherryPick: 'Cherry-pick this commit',
     revert: 'Revert this commit',

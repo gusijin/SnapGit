@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Search, X, GitCommitVertical, GitBranch, Tag, Plus, History, ArrowLeft, ChevronDown, ChevronRight, Cherry, Undo2, RotateCcw } from 'lucide-vue-next'
+import { Search, X, GitCommitVertical, GitBranch, Tag, Plus, History, ArrowLeft, ChevronDown, ChevronRight, Cherry, Undo2, RotateCcw, Copy } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -237,6 +237,33 @@ function emitCommitAction(event: 'revert-commit' | 'cherry-pick-commit' | 'reset
   if (event === 'revert-commit') emit('revert-commit', commitId)
   else if (event === 'cherry-pick-commit') emit('cherry-pick-commit', commitId)
   else emit('reset-to-commit', commitId)
+}
+
+// 复制用绝对时间（列表里的 formatDate 是「刚刚 / 昨天」这种相对时间，粘出去没用）
+function formatFullDate(dateStr: string): string {
+  const ts = Number.parseInt(dateStr, 10)
+  if (!Number.isFinite(ts)) return dateStr
+  const d = new Date(ts * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+async function copyCommitInfo() {
+  const commit = props.commits.find(c => c.id === contextMenu.commitId)
+  closeMenu()
+  if (!commit) return
+  // 提交内容可能多行（标题 + 正文），压成一行；作者和时间接在同一行，不换行。
+  const text = t('logView.copyOneLine', {
+    message: commit.message.replace(/\s+/g, ' ').trim(),
+    author: commit.author,
+    date: formatFullDate(commit.date),
+  })
+  try {
+    await navigator.clipboard.writeText(text)
+    emit('toast', { message: t('logView.copied'), type: 'success' })
+  } catch (e) {
+    emit('toast', { message: t('logView.copyFailed'), type: 'error' })
+  }
 }
 
 function openCreateDialog() {
@@ -478,6 +505,10 @@ onBeforeUnmount(() => {
         :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
         @click.stop
       >
+        <button class="menu-item" @click="copyCommitInfo">
+          <Copy :size="14" class="menu-icon" /> {{ t('logView.copy') }}
+        </button>
+        <div class="menu-separator"></div>
         <button class="menu-item" @click="openCreateDialog">
           <Tag :size="14" class="menu-icon" /> {{ t('logView.createTag') }}
         </button>
