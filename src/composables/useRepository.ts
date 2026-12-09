@@ -2109,17 +2109,17 @@ function finishPullProgress(success: boolean) {
   }, 900)
 }
 
-// 工具栏/菜单「推送」：不弹窗，直接把当前分支推到远程
+// 工具栏/菜单「推送」默认推当前分支；分支面板右键菜单传入选中的本地分支。
 // 有上游 → 推到上游分支；无上游 → 推到 origin（或第一个远程）的同名分支，
 // 后端带 -u，推送成功后自动建立跟踪关系。
-async function handlePush() {
+async function handlePush(branchName = currentBranch.value, showRecoveryDialog = true) {
   if (!repoPath.value) {
     showToast(t('repository.noRepoOpen'), 'error')
     return
   }
   if (isPushing.value) return
 
-  const branch = currentBranch.value
+  const branch = branchName
   if (!branch) {
     showToast(t('repository.pushNoBranch'), 'error')
     return
@@ -2149,8 +2149,10 @@ async function handlePush() {
   } catch (e: any) {
     console.error('Push error:', e)
     const info = classifyPushError(typeof e === 'string' ? e : (e?.toString?.() || String(e)))
-    // 只有必须人工介入时才回退到推送窗口：认证失败 / 非快进被拒
-    if (info.kind === 'credential') {
+    // 分支右键入口始终只显示结果；其他入口在需要人工处理时提供恢复窗口。
+    if (!showRecoveryDialog) {
+      showToast(t('repository.pushFailed', { error: info.detail }), 'error')
+    } else if (info.kind === 'credential') {
       pushDialogBranch.value = branch
       pushDialogAuthMode.value = true
       pushDialogError.value = ''
@@ -2172,11 +2174,7 @@ async function handlePush() {
 
 // 右键分支菜单：推送指定分支
 function handlePushBranch(branchName: string) {
-  if (!repoPath.value) return
-  pushDialogBranch.value = branchName
-  pushDialogAuthMode.value = false
-  pushDialogError.value = ''
-  showPushDialog.value = true
+  void handlePush(branchName, false)
 }
 
 // 推送对话框内「拉取并推送」时拉取产生冲突：关闭弹窗后把冲突交给主窗口「变更文件」面板解决
