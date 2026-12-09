@@ -165,7 +165,7 @@ function buildStripeMask(side: 'left' | 'right'): string {
     stops.push(`#000 ${top}px`, `#000 ${bottom}px`)
     cursor = bottom
   }
-  // ⚠️ 不能返回 'none'：mask-image:none 表示「不裁剪」，整块实底斜纹会铺满盖住代码。
+  // ⚠️ 不能返回 'none'：mask-image:none 表示「不裁剪」，斜纹会铺满代码区域。
   // 没有占位行时给一条全透明渐变，让整层完全隐藏。
   if (stops.length === 0) {
     const totalNone = lines.length * ROW_HEIGHT
@@ -1162,7 +1162,6 @@ defineExpose({
   bottom: 10px;
   left: 45px; /* 行号列 40px + 右边框 1px + gap 4px，斜纹只从代码区开始，与逐行版一致 */
   right: 0;
-  background-color: var(--bg-empty);
   background-image: var(--bg-empty-stripes);
   -webkit-mask-image: var(--stripe-mask, none);
   mask-image: var(--stripe-mask, none);

@@ -1203,9 +1203,8 @@ function lineNumberArray(count: number): number[] {
   background-color: var(--bg-primary);
 }
 
-/* 只有整个 ours/theirs 侧没有对应内容时才使用斜线底。普通空行保持原背景。 */
+/* 只有整个 ours/theirs 侧没有对应内容时才显示斜纹，底色沿用编辑区背景。 */
 .textarea-wrapper.empty-side {
-  background-color: var(--bg-empty);
   background-image: var(--bg-empty-stripes);
 }
 

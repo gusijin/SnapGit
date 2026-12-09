@@ -200,7 +200,7 @@ function buildStripeMask(side: 'left' | 'right'): string {
     stops.push(`#000 ${top}px`, `#000 ${bottom}px`)
     cursor = bottom
   }
-  // ⚠️ 不能返回 'none'：mask-image:none 表示「不裁剪」，整块实底斜纹会铺满盖住代码。
+  // ⚠️ 不能返回 'none'：mask-image:none 表示「不裁剪」，斜纹会铺满代码区域。
   // 没有占位行时给一条全透明渐变，让整层完全隐藏。
   if (stops.length === 0) {
     const totalNone = EDITOR_PAD_TOP + rows.length * EDITOR_LINE_HEIGHT
@@ -1338,7 +1338,6 @@ onUnmounted(() => {
   bottom: 0;
   left: 0;
   right: 0;
-  background-color: var(--bg-empty);
   background-image: var(--bg-empty-stripes);
   -webkit-mask-image: var(--stripe-mask, none);
   mask-image: var(--stripe-mask, none);
