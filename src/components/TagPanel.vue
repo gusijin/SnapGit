@@ -236,16 +236,21 @@ function confirmCreate() {
 }
 
 // 删除
-const showDelete = ref(false)
 const deleteTarget = ref<TagInfo | null>(null)
 const deleteRemoteTarget = ref<RemoteTagInfo | null>(null)
 const deleteRemoteChecked = ref(false)
 
+function closeDeleteDialog() {
+  deleteTarget.value = null
+  deleteRemoteTarget.value = null
+  deleteRemoteChecked.value = false
+}
+
 function askDelete(tag: TagInfo) {
   closeMenu()
+  deleteRemoteTarget.value = null
   deleteTarget.value = tag
   deleteRemoteChecked.value = false
-  showDelete.value = true
 }
 
 function confirmDelete() {
@@ -254,9 +259,7 @@ function confirmDelete() {
   if (!tag && !remoteTag) return
   const alsoRemote = !!tag && deleteRemoteChecked.value && !!selectedRemote.value
   const remote = selectedRemote.value
-  showDelete.value = false
-  deleteTarget.value = null
-  deleteRemoteTarget.value = null
+  closeDeleteDialog()
   void runWithBusy(async () => {
     // 本地删除是主操作，勾选「同时删除远端」也必须删本地；
     // 先删本地再删远端，远端网络失败时至少本地已清掉（可在远端分组重试）。
@@ -287,7 +290,6 @@ function askDeleteRemote() {
   if (!tag) return
   deleteTarget.value = null
   deleteRemoteTarget.value = tag
-  showDelete.value = true
 }
 
 // 推送本地标签
@@ -510,7 +512,7 @@ function confirmCheckout() {
     <!-- 删除标签 -->
     <Dialog
       :open="!!deleteTarget || !!deleteRemoteTarget"
-      @update:open="(v: boolean) => { if (!v) { deleteTarget = null; deleteRemoteTarget = null } }"
+      @update:open="(v: boolean) => { if (!v) closeDeleteDialog() }"
     >
       <DialogContent class="sm:max-w-sm">
         <DialogHeader>
@@ -527,7 +529,7 @@ function confirmCheckout() {
           <span>{{ t('tagPanel.deleteRemote', { remote: selectedRemote }) }}</span>
         </label>
         <DialogFooter class="!justify-end gap-2">
-          <Button variant="outline" :disabled="busy" @click="deleteTarget = null">{{ t('tagPanel.cancel') }}</Button>
+          <Button variant="outline" :disabled="busy" @click="closeDeleteDialog">{{ t('tagPanel.cancel') }}</Button>
           <Button variant="destructive" :disabled="busy" @click="confirmDelete">{{ t('tagPanel.deleteBtn') }}</Button>
         </DialogFooter>
       </DialogContent>
