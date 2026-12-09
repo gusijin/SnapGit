@@ -112,7 +112,9 @@ function scheduleSave() {
   }, 250)
 }
 
-watch([leftPanelWidth, branchPanelFlex, fileListFlex, diffAreaFlex, logAreaFlex, logPaneFlex, logDetailFlex, leftPanelCollapsed], scheduleSave)
+watch([leftPanelWidth, branchPanelFlex, fileListFlex, diffAreaFlex, logAreaFlex, logPaneFlex, logDetailFlex], scheduleSave)
+// 侧边栏切换后立即保存：主窗口关闭时会直接 destroy，不保证 beforeunload 或防抖定时器执行。
+watch(leftPanelCollapsed, flushLayout, { flush: 'sync' })
 
 // 窗口关闭/刷新前兜底落盘
 window.addEventListener('beforeunload', flushLayout)

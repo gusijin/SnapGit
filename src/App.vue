@@ -31,6 +31,12 @@ let unlistenClose: (() => void) | null = null
 
 async function forceExit() {
   try {
+    const { flushLayout } = await import('@/stores/layout')
+    flushLayout()
+  } catch (e) {
+    console.error('[App] save layout before exit failed:', e)
+  }
+  try {
     await getCurrentWindow().destroy()
   } catch (e) {
     console.error('[App] force exit failed:', e)
