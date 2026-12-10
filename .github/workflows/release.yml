@@ -135,8 +135,9 @@ jobs:
           fi
 
       # Tauri 的 dmg bundler 只设置卷宗图标（挂载后），不设置 dmg 文件本身的 Finder 图标
-      # （在 macOS Finder 列表里看到的 .dmg 文件图标）。这里补一刀，让 dmg 文件本身也显示 SnapGit 图标。
-      # 原理：dmg → UDRW → 挂载 → 写 Icon\r + SetFile -a C → 卸载 → 转回 UDZO
+      # （在 macOS Finder 列表里看到的 .dmg 文件图标）。这里补一刀，让 dmg 文件本身也显示 SnapGit 图标，
+      # 同时用 Finder 把窗口图标摆成「SnapGit.app 左 / Applications 右 / 安装说明.txt 下方」。
+      # 原理：dmg → UDRW → 挂载 → 写 Icon\r + SetFile -a C + Finder 摆位 → 卸载 → 转回 UDZO
       # 仅 macOS + Xcode CLT 可跑，所以放在 build-macos job 里。
       - name: Inject custom Finder icon into dmg (${{ matrix.arch }})
         run: |

@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # scripts/dmg-icon-inject.sh
-# 把自定义 Finder 图标注入到 macOS dmg 文件里。
+# 把自定义 Finder 图标注入到 macOS dmg 文件里，并排好窗口图标位置：
+# SnapGit.app 在左、Applications 在右、安装说明.txt 在下方。
 #
-# 工作原理（macOS 上的官方 SetFile + Rez 套路）：
+# 工作原理（macOS 上的官方 SetFile + Rez + Finder 套路）：
 #   1. dmg 转 UDRW（read-write） → hdiutil convert
 #   2. 挂载 → hdiutil attach -readwrite
 #   3. 在挂载点根目录创建 Icon\r 文件（HFS+ resource fork 标记），
 #      并用 Rez 把 icon.icns 作为 icns 资源注入到 Icon\r
 #   4. SetFile -a C 挂载点（告诉 Finder/dmg："这个卷有自定义图标"）
-#   5. SetFile -a V 隐藏 Icon\r（用户不应在 Finder 里看到这个文件）
-#   6. 卸载 → hdiutil detach
-#   7. dmg 转回 UDZO（read-only compressed） → hdiutil convert
+#   5. Finder 打开挂载卷，设为图标视图并摆好三个图标的位置，
+#      位置由 Finder 写进卷根的 .DS_Store
+#   6. SetFile -a V 隐藏 Icon\r（用户不应在 Finder 里看到这个文件）
+#   7. 卸载 → hdiutil detach
+#   8. dmg 转回 UDZO（read-only compressed） → hdiutil convert
 #      卸载 dmg 时 macOS 会自动把挂载点的 custom icon 同步到
 #      dmg 文件本身的 Finder metadata，所以最终 dmg 在 Finder 里
 #      （不挂载）会显示 SnapGit 图标，而不是默认的黄色卷宗图标。
@@ -22,6 +25,7 @@
 #       - hdiutil （系统自带）
 #       - Rez      （xcrun --find Rez）
 #       - SetFile  （xcrun --find SetFile）
+#       - osascript（系统自带，用 Finder 写 .DS_Store 图标坐标）
 #
 # 用法：
 #   ./scripts/dmg-icon-inject.sh <icon.icns> <dmg> [<dmg>...]
@@ -34,6 +38,7 @@
 #   70 挂载失败
 #   71 注入失败
 #   72 转回 UDZO 失败
+#   73 Finder 图标排列失败
 set -euo pipefail
 
 # 卸载所有挂载了指定 dmg 的设备，避免 convert 时源文件被锁 →
@@ -120,7 +125,7 @@ for DMG in "$@"; do
   MOUNT_DIR=""
 
   # 1. 转 UDRW
-  echo "  [1/6] dmg → UDRW ..."
+  echo "  [1/8] dmg → UDRW ..."
   detach_if_mounted "$DMG"            # 先清残留挂载，规避 EAGAIN
   if ! retry bash -c 'rm -f "$0"; hdiutil convert "$1" -format UDRW -o "$0" >/dev/null' "$RW_DMG" "$DMG"; then
     echo "  ! UDRW 转换失败" >&2
@@ -128,14 +133,15 @@ for DMG in "$@"; do
   fi
 
   # 2. 挂载（显式指定挂载点，兼容 HFS+ 与 APFS，避免解析 hdiutil attach 输出）
-  echo "  [2/6] 挂载 read-write ..."
+  echo "  [2/8] 挂载 read-write ..."
   # 注意：较新 macOS 上 hdiutil create 默认产出 APFS dmg，attach 后挂载点那行
   # 第二列是 UUID（形如 41504653-...）而非 "Apple_APFS"，原解析逻辑会漏配。
   # 用 -mountpoint 固定挂载目录，彻底绕开格式相关的输出解析。
+  # 不用 -nobrowse：Finder 需要识别这个卷才能写入 .DS_Store 图标坐标。
   MOUNT_DIR="$TMPDIR_ICON/mount"
   mkdir -p "$MOUNT_DIR"
   hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1 || true   # 卸掉上轮残留
-  ATTACH_OUT=$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse \
+  ATTACH_OUT=$(hdiutil attach -readwrite -noverify -noautoopen \
                 -mountpoint "$MOUNT_DIR" "$RW_DMG" 2>&1) || {
     echo "  ! 挂载失败：$ATTACH_OUT" >&2
     exit 70
@@ -149,7 +155,7 @@ for DMG in "$@"; do
   echo "         挂载点: $MOUNT_DIR"
 
   # 3. 写入 Icon\r（注入 icns resource fork 数据）
-  echo "  [3/6] 写入 Icon\r ..."
+  echo "  [3/8] 写入 Icon\r ..."
   ICON_DEST="$MOUNT_DIR/$ICON_NAME"
   REZ_SRC="$TMPDIR_ICON/icon.r"
 
@@ -187,15 +193,45 @@ PY
   fi
 
   # 4. SetFile -a C 挂载点（标记卷宗/dmg 拥有 custom icon）
-  echo "  [4/6] SetFile -a C ..."
+  echo "  [4/8] SetFile -a C ..."
   "$SETFILE" -a C "$MOUNT_DIR"
 
-  # 5. SetFile -a V 隐藏 Icon\r（用户不应看到这个文件）
-  echo "  [5/6] SetFile -a V (隐藏 Icon\r) ..."
+  # 5. Finder 摆图标：SnapGit.app 左、Applications 右、安装说明下方。
+  #    Finder 会把坐标写进卷根的 .DS_Store，detach 后随 dmg 一起保存。
+  echo "  [5/8] Finder 排列图标 ..."
+  if ! osascript <<APPLESCRIPT
+tell application "Finder"
+  activate
+  tell folder (POSIX file "$MOUNT_DIR" as alias)
+    open
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set bounds of container window to {100, 100, 700, 460}
+    set viewOptions to icon view options of container window
+    set arrangement of viewOptions to not arranged
+    set icon size of viewOptions to 96
+    set position of item "SnapGit.app" of container window to {150, 150}
+    set position of item "Applications" of container window to {420, 150}
+    set position of item "安装说明.txt" of container window to {285, 295}
+    update without registering applications
+    delay 2
+    close container window
+  end tell
+end tell
+APPLESCRIPT
+  then
+    echo "  ! Finder 图标排列失败" >&2
+    exit 73
+  fi
+  sleep 1   # 等 Finder 把 .DS_Store 真正落盘
+
+  # 6. SetFile -a V 隐藏 Icon\r（用户不应看到这个文件）
+  echo "  [6/8] SetFile -a V (隐藏 Icon\r) ..."
   "$SETFILE" -a V "$ICON_DEST"
 
-  # 6. 卸载 → 转回 UDZO
-  echo "  [6/6] 卸载 + 转 UDZO ..."
+  # 7. 卸载 → 转回 UDZO
+  echo "  [7/8] 卸载 + 转 UDZO ..."
   hdiutil detach "$MOUNT_DIR" >/dev/null
   MOUNT_DIR=""  # 已卸载，避免 trap 重做
 
@@ -204,7 +240,7 @@ PY
     exit 72
   fi
 
-  # 7. 替换原 dmg
+  # 8. 替换原 dmg
   mv "$FINAL_DMG" "$DMG"
 
   rm -rf "$TMPDIR_ICON"

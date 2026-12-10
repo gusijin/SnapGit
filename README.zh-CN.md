@@ -41,13 +41,13 @@
 
 1. 按芯片选择 DMG：Apple Silicon 用 `aarch64`，Intel 用 `x64`。
 2. 打开 DMG，把 **SnapGit** 拖进 `Applications`。
-3. 当前产物 **仅做 ad-hoc 签名，未经 Apple Developer ID 签名与公证**。若 Gatekeeper 提示「已损坏」，右键选择 **打开**，或移除隔离属性：
+3. **安装后**打开「终端」执行下面这条命令，只需执行一次（DMG 内也附了 `安装说明.txt`）：
 
    ```bash
-   sudo xattr -rd com.apple.quarantine /Applications/SnapGit.app
+   sudo xattr -d com.apple.quarantine /Applications/SnapGit.app
    ```
 
-   分发给其他 Mac 需要 Developer ID 签名与公证，参见[开发构建](#开发构建)。
+   当前产物 **仅做 ad-hoc 签名，未经 Apple Developer ID 签名与公证**，Gatekeeper 可能提示「已损坏」；也可以右键选择 **打开**。这条命令只移除下载隔离属性，不会修改应用本身。分发给其他 Mac 需要 Developer ID 签名与公证，参见[开发构建](#开发构建)。
 
 > 想自己编译？直接看[开发构建](#开发构建)。
 

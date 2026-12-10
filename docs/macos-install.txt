@@ -1,0 +1,39 @@
+SnapGit 安装说明 / SnapGit Installation Notes
+=============================================
+
+【中文】
+
+1. 双击打开下载到的 SnapGit_<版本>_<架构>.dmg。
+2. 把 SnapGit 拖进「应用程序」（Applications）文件夹。
+3. 安装后打开「终端」（Terminal），执行下面这条命令，输入开机密码后回车：
+
+       sudo xattr -d com.apple.quarantine /Applications/SnapGit.app
+
+   没有任何报错就是成功；这条命令只需要执行一次。
+4. 从「应用程序」中启动 SnapGit 即可。
+
+为什么需要这一步？
+当前安装包仅做 ad-hoc 签名，未经 Apple Developer ID 签名与公证，macOS 的
+Gatekeeper 可能误报「已损坏，无法打开」。上面的命令只是移除下载文件附带的
+隔离属性（com.apple.quarantine），不会修改应用本身，也不是破解。
+如果仍然打不开，也可以右键点击 SnapGit 选择「打开」再试一次。
+分发给其他 Mac 的正式方案是 Developer ID 签名 + 公证。
+
+【English】
+
+1. Open the downloaded SnapGit_<version>_<arch>.dmg.
+2. Drag SnapGit into the Applications folder.
+3. After installing, open Terminal and run this command, then enter your
+   login password:
+
+       sudo xattr -d com.apple.quarantine /Applications/SnapGit.app
+
+   No error output means success. You only need to run it once.
+4. Launch SnapGit from Applications.
+
+Why is this needed?
+The build is ad-hoc signed and not notarized with an Apple Developer ID, so
+Gatekeeper may wrongly report that the app is damaged. The command only removes
+the download quarantine attribute (com.apple.quarantine); it does not modify
+the app. If it still refuses to open, right-click SnapGit and choose Open.
+Proper distribution to other Macs requires Developer ID signing and notarization.

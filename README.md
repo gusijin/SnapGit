@@ -41,13 +41,13 @@ Installers for **1.0.12** are available from **[GitHub Releases](https://github.
 
 1. Download the `.dmg` that matches your chip: `aarch64` for Apple Silicon, `x64` for Intel.
 2. Open the DMG and drag **SnapGit** into `Applications`.
-3. Builds are **ad-hoc signed but not notarized** with an Apple Developer ID. If Gatekeeper reports that the app is damaged, right-click the app and choose **Open**, or remove the quarantine flag:
+3. **After installing**, open Terminal and run this once (the DMG also includes `安装说明.txt` with the same steps):
 
    ```bash
-   sudo xattr -rd com.apple.quarantine /Applications/SnapGit.app
+   sudo xattr -d com.apple.quarantine /Applications/SnapGit.app
    ```
 
-   Distributing to other Macs requires a Developer ID signature and notarization — see [Dev Build](#dev-build).
+   Builds are **ad-hoc signed but not notarized** with an Apple Developer ID, so Gatekeeper may report that the app is damaged; you can also right-click the app and choose **Open**. The command only removes the download quarantine attribute and does not modify the app. Distributing to other Macs requires a Developer ID signature and notarization — see [Dev Build](#dev-build).
 
 > Prefer to build it yourself? Jump to [Dev Build](#dev-build).
 
