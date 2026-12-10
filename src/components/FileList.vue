@@ -5,7 +5,7 @@ import type { FileStatus, OperationKind } from '../types'
 // 文件类型图标映射统一从共享工具引入（与仓库面板文件树共用一套，保证风格一致）
 import { getFileIcon } from '../utils/fileIcons'
 import {
-  CheckCircle2, Check, Plus, Trash2, RefreshCw, Files, Undo2, History, Fingerprint,
+  CheckCircle2, Check, Plus, Trash2, RefreshCw, Files, Undo2, History, Fingerprint, Copy,
 } from 'lucide-vue-next'
 
 interface Props {
@@ -203,6 +203,26 @@ function handleBlankRightClick(e: MouseEvent) {
 function handleRefresh() {
   emit('refresh')
   closeContextMenu()
+}
+
+/** 右键「复制相对路径」：多选且右键点在选中项上时复制全部选中项，否则只复制该项。 */
+async function handleCopyRelativePath() {
+  const file = rightClickFile.value
+  if (!file) return
+
+  const copyAll = isMultiSelected.value && props.selectedFiles.includes(file.path)
+  const paths = copyAll
+    ? sortedFiles.value.filter(f => props.selectedFiles.includes(f.path)).map(f => f.path)
+    : [file.path]
+  // git 路径统一用正斜杠，避免 Windows 反斜杠粘到 shell / issue 里
+  const text = paths.map(p => p.replace(/\\/g, '/')).join('\n')
+
+  closeContextMenu()
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch (e) {
+    console.error('复制相对路径失败:', e)
+  }
 }
 
 function closeContextMenu() {
@@ -435,6 +455,12 @@ const hasConflicts = computed(() => conflictCount.value > 0)
           <div class="menu-divider"></div>
         </template>
         <template v-if="rightClickFile">
+          <div class="menu-divider"></div>
+          <div class="menu-item" @click="handleCopyRelativePath">
+            <Copy :size="14" class="menu-icon" />
+            <span v-if="isMultiSelected && selectedFiles.includes(rightClickFile.path)">{{ t('fileList.copySelectedPaths') }}</span>
+            <span v-else>{{ t('fileList.copyRelativePath') }}</span>
+          </div>
           <div class="menu-divider"></div>
           <div class="menu-item" @click="emit('show-blame', { path: rightClickFile.path, area: rightClickArea }); closeContextMenu()">
             <Fingerprint :size="14" class="menu-icon" />

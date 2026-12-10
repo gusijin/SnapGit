@@ -361,6 +361,8 @@ export default {
     changedFiles: 'Changed files',
     showBlame: 'View Blame',
     showFileHistory: 'View file history',
+    copyRelativePath: 'Copy relative path',
+    copySelectedPaths: 'Copy selected relative paths',
     commitFiles: 'Committed files',
     selected: '{n} selected',
     wsClean: 'Working tree is clean',

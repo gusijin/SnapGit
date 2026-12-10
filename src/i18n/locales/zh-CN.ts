@@ -362,6 +362,8 @@ export default {
     changedFiles: '变更文件',
     showBlame: '查看逐行追溯',
     showFileHistory: '查看文件历史',
+    copyRelativePath: '复制相对路径',
+    copySelectedPaths: '复制所选相对路径',
     commitFiles: '提交文件',
     selected: '已选 {n}',
     wsClean: '工作区干净，没有修改',
