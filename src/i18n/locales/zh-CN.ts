@@ -412,6 +412,7 @@ export default {
     noBranches: '暂无分支',
     checkout: '切换',
     checkoutTitle: '切换到此分支',
+    checkoutRemote: '检出到本地',
     aheadTitle: '领先远程 {n} 个提交，需要推送',
     behindTitle: '落后上游 {n} 个提交',
     stashTitle: '{message} · 分支 {branch}',

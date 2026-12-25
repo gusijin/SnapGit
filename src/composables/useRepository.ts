@@ -197,6 +197,7 @@ const isRenamingStash = ref(false)
 // 分支切换错误对话框
 const checkoutError = ref<string | null>(null)
 const checkoutTargetBranch = ref('')
+const checkoutTargetIsRemote = ref(false)
 
 // ===== 分支面板拖动调整大小（仅分支可拖；子模块 / 标签保持内容自适应） =====
 let resizeStartY = 0
@@ -1457,6 +1458,7 @@ async function handleCheckoutBranch(branchName: string) {
   isCheckingOut.value = true
   checkoutError.value = null
   checkoutTargetBranch.value = branchName
+  checkoutTargetIsRemote.value = false
   try {
     await checkoutBranch(repoPath.value, branchName)
     await loadRepoData()
@@ -1475,8 +1477,13 @@ async function handleCheckoutForce(branchName: string) {
   if (!repoPath.value || isCheckingOut.value) return
   isCheckingOut.value = true
   checkoutError.value = null
+  const isRemote = checkoutTargetIsRemote.value
   try {
-    await checkoutBranch(repoPath.value, branchName, true)
+    if (isRemote) {
+      await checkoutRemoteBranch(repoPath.value, branchName, true)
+    } else {
+      await checkoutBranch(repoPath.value, branchName, true)
+    }
     await loadRepoData()
     resetCommitViewState()
     showToast(t('repository.checkoutForceSuccess', { branch: branchName }), 'success')
@@ -1492,8 +1499,13 @@ async function handleCheckoutFastForward(branchName: string) {
   if (!repoPath.value || isCheckingOut.value) return
   isCheckingOut.value = true
   checkoutError.value = null
+  const isRemote = checkoutTargetIsRemote.value
   try {
-    await checkoutBranch(repoPath.value, branchName)
+    if (isRemote) {
+      await checkoutRemoteBranch(repoPath.value, branchName)
+    } else {
+      await checkoutBranch(repoPath.value, branchName)
+    }
     isPulling.value = true
     beginPullProgress()
     let ok = false
@@ -1518,21 +1530,27 @@ async function handleCheckoutFastForward(branchName: string) {
 function handleCheckoutCancel() {
   checkoutError.value = null
   checkoutTargetBranch.value = ''
+  checkoutTargetIsRemote.value = false
 }
 
-// 右键远程分支"检出"：在本地创建跟踪分支并切换
+// 远程分支检出（右键菜单 / 双击）：在本地创建跟踪分支并切换
 async function handleCheckoutRemote(remoteBranchName: string) {
-  if (!repoPath.value) return
+  if (!repoPath.value || isCheckingOut.value) return
+  isCheckingOut.value = true
   checkoutError.value = null
   checkoutTargetBranch.value = remoteBranchName
+  checkoutTargetIsRemote.value = true
   const localName = remoteBranchName.split('/').slice(1).join('/') || remoteBranchName
   try {
     await checkoutRemoteBranch(repoPath.value, remoteBranchName)
     await loadRepoData()
+    resetCommitViewState()
     showToast(t('repository.checkoutRemoteSuccess', { local: localName, remote: remoteBranchName }), 'success')
   } catch (e: any) {
     console.error('Checkout remote error:', e)
     checkoutError.value = e?.toString() || t('repository.checkoutRemoteFailed')
+  } finally {
+    isCheckingOut.value = false
   }
 }
 

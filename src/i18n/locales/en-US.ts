@@ -411,6 +411,7 @@ export default {
     noBranches: 'No branches',
     checkout: 'Checkout',
     checkoutTitle: 'Checkout this branch',
+    checkoutRemote: 'Checkout to local',
     aheadTitle: '{n} commit(s) ahead of remote, needs push',
     behindTitle: '{n} commit(s) behind upstream',
     stashTitle: '{message} · branch {branch}',

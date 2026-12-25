@@ -36,6 +36,10 @@ function checkout(name: string) {
   emit('checkout-branch', name)
 }
 
+function checkoutRemote(name: string) {
+  emit('checkout-remote', name)
+}
+
 function confirmFastForward() {
   checkoutErrorDialogVisible.value = false
   emit('checkout-fast-forward', props.checkoutTargetBranch)
@@ -53,6 +57,10 @@ function cancelCheckout() {
 
 const localBranches = computed(() => props.branches.filter(b => !b.is_remote))
 const remoteBranches = computed(() => props.branches.filter(b => b.is_remote))
+
+function displayRemoteBranchName(name: string): string {
+  return name.startsWith('origin/') ? name.slice('origin/'.length) : name
+}
 
 // ===== 分组折叠 / 展开 =====
 const expanded = reactive<{ local: boolean; remote: boolean; stash: boolean }>({
@@ -330,7 +338,7 @@ function handlePull() {
 // 检出远程分支：在本地基于该远程分支创建跟踪分支并切换
 function handleCheckoutRemote() {
   const branch = contextMenu.value.branch
-  if (branch) emit('checkout-remote', branch.name)
+  if (branch) checkoutRemote(branch.name)
   closeContextMenu()
 }
 
@@ -398,9 +406,10 @@ defineExpose({ openCreateDialog })
             v-for="branch in remoteBranches"
             :key="branch.name"
             class="branch-item remote"
+            @dblclick="checkoutRemote(branch.name)"
             @contextmenu="openContextMenu($event, branch)"
           >
-            <span class="branch-name">{{ branch.name }}</span>
+            <span class="branch-name">{{ displayRemoteBranchName(branch.name) }}</span>
           </div>
         </div>
       </div>
@@ -471,7 +480,7 @@ defineExpose({ openCreateDialog })
             @click="handleCheckoutRemote"
           >
             <Download :size="14" class="menu-icon" />
-            <span>{{ t('branchPanel.checkout') }}</span>
+            <span>{{ t('branchPanel.checkoutRemote') }}</span>
           </div>
           <div class="menu-separator"></div>
           <div

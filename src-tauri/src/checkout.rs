@@ -108,71 +108,84 @@ pub(crate) async fn checkout_branch(
 }
 
 #[command]
-pub(crate) fn checkout_remote_branch(repo_path: String, remote_branch: String) -> Result<()> {
-    let _guard = git_write_guard();
-    // remote_branch 形如 "origin/feature/login"，本地分支名取第一个 "/" 之后的部分
-    let local_name = match remote_branch.split_once('/') {
-        Some((_, name)) => name.to_string(),
-        None => remote_branch.clone(),
-    };
+pub(crate) async fn checkout_remote_branch(
+    repo_path: String,
+    remote_branch: String,
+    force: Option<bool>,
+) -> Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = git_write_guard();
+        let force_flag = force.unwrap_or(false);
+        // remote_branch 形如 "origin/feature/login"，本地分支名取第一个 "/" 之后的部分
+        let local_name = match remote_branch.split_once('/') {
+            Some((_, name)) => name.to_string(),
+            None => remote_branch.clone(),
+        };
 
-    // 若本地已存在同名分支，直接切换过去即可
-    let local_exists = git_command()
-        .arg("-C")
-        .arg(&repo_path)
-        .arg("show-ref")
-        .arg("--verify")
-        .arg("--quiet")
-        .arg(format!("refs/heads/{}", local_name))
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-
-    if local_exists {
-        let out = git_command()
+        // 若本地已存在同名分支，直接切换过去即可
+        let local_exists = git_command()
             .arg("-C")
             .arg(&repo_path)
-            .arg("checkout")
+            .arg("show-ref")
+            .arg("--verify")
+            .arg("--quiet")
+            .arg(format!("refs/heads/{}", local_name))
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if local_exists {
+            let mut cmd = git_command();
+            cmd.arg("-C").arg(&repo_path).arg("checkout");
+            if force_flag {
+                cmd.arg("-f");
+            }
+            let out = cmd
+                .arg(&local_name)
+                .output()
+                .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
+            if out.status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let msg = format!("{}{}", stderr, stdout);
+            return Err(if msg.trim().is_empty() {
+                format!("切换分支 '{}' 失败", local_name)
+            } else {
+                msg
+            });
+        }
+
+        // 否则创建本地跟踪分支并切换
+        let mut cmd = git_command();
+        cmd.arg("-C").arg(&repo_path).arg("checkout");
+        if force_flag {
+            cmd.arg("-f");
+        }
+        let out = cmd
+            .arg("-b")
             .arg(&local_name)
+            .arg("--track")
+            .arg(&remote_branch)
             .output()
             .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
+
         if out.status.success() {
-            return Ok(());
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let msg = format!("{}{}", stderr, stdout);
+            Err(if msg.trim().is_empty() {
+                format!("检出远程分支 '{}' 失败", remote_branch)
+            } else {
+                msg
+            })
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let msg = format!("{}{}", stderr, stdout);
-        return Err(if msg.trim().is_empty() {
-            format!("切换分支 '{}' 失败", local_name)
-        } else {
-            msg
-        });
-    }
-
-    // 否则创建本地跟踪分支并切换
-    let out = git_command()
-        .arg("-C")
-        .arg(&repo_path)
-        .arg("checkout")
-        .arg("-b")
-        .arg(&local_name)
-        .arg("--track")
-        .arg(&remote_branch)
-        .output()
-        .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
-
-    if out.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let msg = format!("{}{}", stderr, stdout);
-        Err(if msg.trim().is_empty() {
-            format!("检出远程分支 '{}' 失败", remote_branch)
-        } else {
-            msg
-        })
-    }
+    })
+    .await
+    .map_err(|e| format!("检出远程分支任务失败: {}", e))?
 }
 
 /// 解析 `git pull` 的目标参数：
@@ -844,6 +857,87 @@ mod tests {
             .block_on(fetch_all_silent(local.to_str().unwrap().to_string()))
             .unwrap());
         git(&local, &["rev-parse", "--verify", remote_ref]);
+
+        let _ = fs::remove_dir_all(local);
+        let _ = fs::remove_dir_all(remote);
+    }
+
+    #[test]
+    fn checkout_remote_branch_creates_tracking_branch_and_supports_force() {
+        let remote = temp_repo_dir("remote-checkout-bare");
+        let local = temp_repo_dir("remote-checkout-local");
+        git(&remote, &["init", "--bare", "-b", "main"]);
+        git(&local, &["init", "-b", "main"]);
+        git(&local, &["config", "user.name", "SnapGit Tests"]);
+        git(&local, &["config", "user.email", "tests@snapgit.local"]);
+        fs::write(local.join("file.txt"), "main\n").unwrap();
+        git(&local, &["add", "file.txt"]);
+        git(&local, &["commit", "-m", "initial"]);
+        git(
+            &local,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&local, &["push", "-u", "origin", "main"]);
+
+        // Create remote feature/login branch and remove its local branch
+        git(&local, &["checkout", "-b", "feature/login"]);
+        fs::write(local.join("file.txt"), "feature\n").unwrap();
+        git(&local, &["add", "file.txt"]);
+        git(&local, &["commit", "-m", "feature commit"]);
+        git(&local, &["push", "-u", "origin", "feature/login"]);
+        git(&local, &["checkout", "main"]);
+        git(&local, &["branch", "-D", "feature/login"]);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // Dirty conflicting change blocks non-force checkout
+        fs::write(local.join("file.txt"), "dirty\n").unwrap();
+        assert!(runtime
+            .block_on(checkout_remote_branch(
+                local.to_str().unwrap().to_string(),
+                "origin/feature/login".to_string(),
+                Some(false),
+            ))
+            .is_err());
+
+        // Force checkout creates tracking local branch instead of detached HEAD
+        runtime
+            .block_on(checkout_remote_branch(
+                local.to_str().unwrap().to_string(),
+                "origin/feature/login".to_string(),
+                Some(true),
+            ))
+            .unwrap();
+        let head = run_git_output(
+            local.to_str().unwrap(),
+            &["symbolic-ref", "--short", "HEAD"],
+            "read HEAD",
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "feature/login");
+
+        // Switching back to main and checking out an already-existing local branch via remote name works
+        git(&local, &["checkout", "main"]);
+        runtime
+            .block_on(checkout_remote_branch(
+                local.to_str().unwrap().to_string(),
+                "origin/feature/login".to_string(),
+                None,
+            ))
+            .unwrap();
+        let head_after = run_git_output(
+            local.to_str().unwrap(),
+            &["symbolic-ref", "--short", "HEAD"],
+            "read HEAD",
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&head_after.stdout).trim(),
+            "feature/login"
+        );
 
         let _ = fs::remove_dir_all(local);
         let _ = fs::remove_dir_all(remote);

@@ -172,8 +172,8 @@ export async function checkoutBranch(repoPath: string, branchName: string, force
 }
 
 // 从远程分支检出：在本地创建跟踪分支并切换（如本地已存在同名分支则直接切换）
-export async function checkoutRemoteBranch(repoPath: string, remoteBranch: string): Promise<void> {
-  await invoke('checkout_remote_branch', { repoPath, remoteBranch })
+export async function checkoutRemoteBranch(repoPath: string, remoteBranch: string, force?: boolean): Promise<void> {
+  await invoke('checkout_remote_branch', { repoPath, remoteBranch, force: force ?? false })
 }
 
 export async function pullBranch(repoPath: string): Promise<void> {
