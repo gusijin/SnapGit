@@ -5,7 +5,7 @@ import {
   getCommits, getBranches, getFileStatus, getInitialData, stageFiles, unstageFiles, discardFile, commitChanges,
   checkoutBranch, pullBranch, pullWithStrategy, fetchAllSilent, openRepository, initRepository, saveRecentRepository, openFolderDialog,
   scanProjects, getFileTree, getFileDiff, getFileHunks, applyHunks, getCommitFiles,
-  createBranch, mergeBranch, renameBranch, checkoutRemoteBranch, checkoutTag,
+  createBranch, getCurrentBranch, mergeBranch, renameBranch, checkoutRemoteBranch, checkoutTag,
   getUpstream, getRemotes, getRemoteUrl, pushChanges, deleteBranch, deleteRemoteBranch,
   stashCreate, stashList, stashApply, stashDrop, stashPop, stashRename, openEditWindow,
   amendCommit, resetRepository, cherryPickCommit, revertCommit,
@@ -715,33 +715,40 @@ function perfMark(label: string) {
   console.log(`[SnapGit:perf] ${label} +${Math.round(performance.now())}ms`)
 }
 
+let lastLoadedRepoPath = ''
+
 async function loadRepoData(withFullBranches = false) {
   if (!repoPath.value) return
   // 固定本次加载的目标路径：异步回调里用它做「期间是否已切库」校验，避免旧仓库数据覆盖新仓库
   const path = repoPath.value
+  const isSwitchingRepo = lastLoadedRepoPath !== path
+  lastLoadedRepoPath = path
   const branchSeq = ++branchRefreshSeq
   // 切库时丢弃上一仓库的分支计数缓存；同库刷新则保留，供阶段 2 轻量数据补齐徽章。
   resetBranchCountsForPath(path)
   // 首屏门闩：任一关键数据回来就开，不再"全回来才开"，也没有 5 秒兜底。
   // 门闩只用于抑制启动瞬间的自动刷新 / 推迟子模块挂载，不再阻塞任何数据展示。
   firstScreenReady.value = false
-  // 切库统一：先清空旧仓库的所有面板数据，避免数据错位/残留。
-  // （刚 init 的空仓库理论上不会崩，但作为防御性兜底，所有路径先清后拉）
-  commits.value = []
-  branches.value = []
-  stashes.value = []
+  // 切库时清空旧仓库所有面板数据，避免数据错位/残留；
+  // 同库刷新（如创建分支、切换分支、提交后）保留当前分支与列表直到新数据回填，
+  // 避免 currentBranch 短暂变空导致立刻点推送时误报「无法确定当前分支」。
   selectedFiles.value = []
   selectedFileDiff.value = null
   selectedFileHunks.value = null
   commitFiles.value = []
-  currentBranch.value = ''
-  branchListReady.value = false
   noMoreCommits.value = false
   loadingMoreCommits.value = false
-  fileStatuses.value = []
-  fileStatusLoading.value = true
   operationState.value = { kind: 'none', can_continue: false, can_abort: false, conflicts: [] }
   pullConflictActive.value = false
+  if (isSwitchingRepo) {
+    commits.value = []
+    branches.value = []
+    stashes.value = []
+    currentBranch.value = ''
+    branchListReady.value = false
+    fileStatuses.value = []
+    fileStatusLoading.value = true
+  }
   perfMark('loadRepoData 开始（首屏一次 IPC 合并取四项，其余后台）')
 
   // 幂等开门：首屏数据回来就开首屏门闩。
@@ -830,6 +837,7 @@ async function loadRepoData(withFullBranches = false) {
     } else {
       setTimeout(deferred, 60)
     }
+    await initialReady
   } catch (e) {
     console.error('Load repo error:', e)
     // 异常兜底：不能让门闩永久关闭（否则自动刷新全被抑制）、也不能让文件列表卡在「扫描中」
@@ -869,11 +877,11 @@ function rememberBranchCounts(list: Branch[]) {
 }
 
 function syncCurrentBranchFromList(list: Branch[]) {
-  const current = list.find(b => b.is_current)
+  const current = list.find(b => !b.is_remote && b.is_current)
   if (current) {
     currentBranch.value = current.name
-  } else if (list.length > 0) {
-    // 仓库已有分支但无一标记 is_current：处于游离 HEAD
+  } else if (list.some(b => !b.is_remote)) {
+    // 仓库已有本地分支但无一标记 is_current：处于游离 HEAD
     currentBranch.value = ''
   }
 }
@@ -1430,7 +1438,7 @@ async function handleCommitAndPush() {
     return
   }
   isCommitting.value = true
-  const committedBranch = currentBranch.value
+  const committedBranch = await resolvePushBranch()
   try {
     // 1. 提交
     if (!(await stageAndCommit())) return
@@ -2203,21 +2211,44 @@ function finishPullProgress(success: boolean) {
   }, 900)
 }
 
+// 解析本次推送的目标分支：优先使用显式传入的分支名（如分支面板右键），
+// 其次读当前响应式状态，若仍为空则向后端实时查询一次 HEAD，避免刷新窗口期误报。
+async function resolvePushBranch(explicitBranch?: unknown): Promise<string> {
+  const explicit = typeof explicitBranch === 'string' ? explicitBranch.trim() : ''
+  if (explicit) return explicit
+
+  const known = currentBranch.value || branches.value.find(b => !b.is_remote && b.is_current)?.name || ''
+  if (known) return known
+
+  if (!repoPath.value) return ''
+  try {
+    const live = (await getCurrentBranch(repoPath.value)).trim()
+    if (live) {
+      currentBranch.value = live
+      return live
+    }
+  } catch {
+    // 忽略实时探测异常，由调用方按无当前分支兜底提示
+  }
+  return ''
+}
+
 // 工具栏/菜单「推送」默认推当前分支；分支面板右键菜单传入选中的本地分支。
 // 有上游 → 推到上游分支；无上游 → 推到 origin（或第一个远程）的同名分支，
 // 后端带 -u，推送成功后自动建立跟踪关系。
-async function handlePush(branchName = currentBranch.value, showRecoveryDialog = true) {
+async function handlePush(branchName?: string, showRecoveryDialog = true) {
   if (!repoPath.value) {
     showToast(t('repository.noRepoOpen'), 'error')
     return
   }
   if (isPushing.value) return
 
-  const branch = branchName
+  const branch = await resolvePushBranch(branchName)
   if (!branch) {
     showToast(t('repository.pushNoBranch'), 'error')
     return
   }
+  if (!repoPath.value || isPushing.value) return
 
   isPushing.value = true
   try {

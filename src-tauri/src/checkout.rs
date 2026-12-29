@@ -25,6 +25,7 @@ pub(crate) async fn checkout_branch(
             .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             return Ok(());
         }
 
@@ -47,6 +48,7 @@ pub(crate) async fn checkout_branch(
                 .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
 
             if track_output.status.success() {
+                invalidate_repo_caches(&repo_path);
                 return Ok(());
             }
         }
@@ -89,6 +91,7 @@ pub(crate) async fn checkout_branch(
                 .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
 
             if track_output.status.success() {
+                invalidate_repo_caches(&repo_path);
                 return Ok(());
             }
         }
@@ -145,6 +148,7 @@ pub(crate) async fn checkout_remote_branch(
                 .output()
                 .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
             if out.status.success() {
+                invalidate_repo_caches(&repo_path);
                 return Ok(());
             }
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -172,6 +176,7 @@ pub(crate) async fn checkout_remote_branch(
             .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
 
         if out.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -465,12 +470,14 @@ pub(crate) async fn pull_branch(app: AppHandle, repo_path: String) -> Result<()>
             // 拉取成功：还原 stash。若与远端改动重叠会产生冲突，交前端在「变更文件」面板标红。
             if stashed {
                 if let Some(conflict) = auto_unstash_after_pull(&repo_path) {
+                    invalidate_repo_caches(&repo_path);
                     return Err(format!(
                         "PULL_CONFLICT: 拉取成功，但还原本地改动时与远端改动冲突，已在「变更文件」面板标红，请直接打开对应文件解决。\n\n{}",
                         conflict
                     ));
                 }
             }
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let msg = out2;
@@ -586,12 +593,14 @@ pub(crate) async fn pull_with_strategy(
             // 拉取成功：还原 stash。若与远端改动重叠会产生冲突，交前端在「变更文件」面板标红。
             if stashed {
                 if let Some(conflict) = auto_unstash_after_pull(&repo_path) {
+                    invalidate_repo_caches(&repo_path);
                     return Err(format!(
                         "PULL_CONFLICT: 拉取成功，但还原本地改动时与远端改动冲突，已在「变更文件」面板标红，请直接打开对应文件解决。\n\n{}",
                         conflict
                     ));
                 }
             }
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let msg = out2;

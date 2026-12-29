@@ -111,6 +111,7 @@ pub(crate) async fn create_branch(repo_path: String, branch_name: String) -> Res
         )
         .map_err(|e| e.to_string())?;
 
+        invalidate_repo_caches(&repo_path);
         Ok(())
     })
     .await
@@ -146,6 +147,7 @@ pub(crate) async fn merge_branch(repo_path: String, branch_name: String) -> Resu
             .map_err(|e| format!("无法执行 git 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -182,6 +184,7 @@ pub(crate) async fn rename_branch(
             .map_err(|e| format!("无法执行 git 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -251,6 +254,7 @@ pub(crate) async fn delete_branch(
                     .and_then(|mut b| b.delete());
             }
         }
+        invalidate_repo_caches(&repo_path);
 
         // 3. 可选：从远程删除分支
         if delete_remote {
@@ -352,6 +356,7 @@ pub(crate) async fn delete_remote_branch(
                 .and_then(|mut b| b.delete());
         }
 
+        invalidate_repo_caches(&repo_path);
         Ok(())
     })
     .await

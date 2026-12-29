@@ -173,6 +173,7 @@ pub(crate) async fn create_tag(
             .output()
             .map_err(|e| format!("无法执行 git tag 命令: {}", e))?;
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -207,6 +208,7 @@ pub(crate) async fn delete_tag(repo_path: String, tag_name: String) -> Result<()
             .output()
             .map_err(|e| format!("无法执行 git tag -d 命令: {}", e))?;
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -257,6 +259,7 @@ pub(crate) async fn push_tag(
             .map_err(|e| format!("无法执行 git push 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -306,6 +309,7 @@ pub(crate) async fn fetch_tags(repo_path: String, remote: String) -> Result<()> 
             .map_err(|e| format!("无法执行 git fetch 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -349,6 +353,7 @@ pub(crate) async fn checkout_tag(repo_path: String, tag_name: String) -> Result<
             .map_err(|e| format!("无法执行 git checkout 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Branch, StashEntry } from '../types'
 import { getUpstream, checkRemoteBranchDeletable } from '../api/git'
@@ -160,11 +160,22 @@ onBeforeUnmount(() => {
 // 创建分支对话框
 const showCreateDialog = ref(false)
 const newBranchName = ref('')
+const createInputRef = ref<HTMLInputElement | null>(null)
+
+const createBaseBranch = computed(() =>
+  props.currentBranch || localBranches.value.find(b => b.is_current)?.name || '',
+)
+const createBaseDisplayName = computed(() =>
+  createBaseBranch.value || t('branchPanel.createBaseDetachedHead'),
+)
 
 function openCreateDialog() {
   newBranchName.value = ''
   showCreateDialog.value = true
   closeContextMenu()
+  nextTick(() => {
+    createInputRef.value?.focus()
+  })
 }
 
 function confirmCreate() {
@@ -580,16 +591,35 @@ defineExpose({ openCreateDialog })
     <!-- 创建分支对话框 -->
     <Teleport to="body">
       <div v-if="showCreateDialog" class="dialog-mask" @click="showCreateDialog = false">
-        <div class="dialog" @click.stop>
-          <div class="dialog-header">{{ t('branchPanel.createDialogTitle') }}</div>
-          <div class="dialog-body dialog-input-body">
-            <span class="dialog-icon"><GitBranchPlus :size="22" /></span>
-            <div class="dialog-message">
-              <p>{{ t('branchPanel.createDialogHint') }}</p>
+        <div class="dialog dialog-create" @click.stop>
+          <div class="dialog-header dialog-header-with-icon">
+            <GitBranchPlus :size="17" class="dialog-header-icon" />
+            <span>{{ t('branchPanel.createDialogTitle') }}</span>
+          </div>
+          <div class="dialog-body dialog-create-body">
+            <div class="create-base-row">
+              <span class="create-base-label">{{ t('branchPanel.createBaseLabel') }}</span>
+              <span
+                class="create-base-badge"
+                :class="{ 'is-detached': !createBaseBranch }"
+                :title="createBaseDisplayName"
+              >
+                <GitBranch :size="13" class="create-base-icon" />
+                <span class="create-base-name">{{ createBaseDisplayName }}</span>
+              </span>
+            </div>
+            <div class="create-input-group">
+              <label class="create-input-label" for="create-branch-input">
+                {{ t('branchPanel.createNameLabel') }}
+              </label>
               <input
+                id="create-branch-input"
+                ref="createInputRef"
                 v-model="newBranchName"
-                class="input-field"
+                class="input-field input-field-lg"
                 :placeholder="t('branchPanel.createPlaceholder')"
+                autocomplete="off"
+                spellcheck="false"
                 autofocus
                 @keydown.enter="confirmCreate"
                 @keydown.esc="showCreateDialog = false"
@@ -1031,6 +1061,85 @@ defineExpose({ openCreateDialog })
   align-items: center;
 }
 
+.dialog-create {
+  width: 460px;
+  max-width: calc(100vw - 32px);
+}
+
+.dialog-header-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialog-header-icon {
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.dialog-create-body {
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  align-items: stretch;
+}
+
+.create-base-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.create-base-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.create-base-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: 5px;
+  background-color: var(--brand-bg);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 28%, transparent);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-family: Consolas, Monaco, monospace;
+  font-weight: 600;
+}
+
+.create-base-badge.is-detached {
+  background-color: var(--bg-mod);
+  border-color: color-mix(in srgb, var(--color-mod) 35%, transparent);
+  color: var(--color-mod);
+}
+
+.create-base-icon {
+  flex-shrink: 0;
+}
+
+.create-base-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.create-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.create-input-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
 .input-field {
   width: 100%;
   padding: 6px 10px;
@@ -1042,11 +1151,21 @@ defineExpose({ openCreateDialog })
   border: 1px solid var(--border-medium);
   border-radius: 4px;
   outline: none;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.input-field-lg {
+  margin-top: 0;
+  padding: 10px 12px;
+  min-height: 40px;
+  font-size: 14px;
+  line-height: 1.4;
+  border-radius: 6px;
 }
 
 .input-field:focus {
   border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--brand-bg);
 }
 
 /* Dialog styles */
@@ -1090,6 +1209,11 @@ defineExpose({ openCreateDialog })
   flex-shrink: 0;
   line-height: 1;
   color: var(--accent-text);
+}
+
+.dialog-message {
+  flex: 1;
+  min-width: 0;
 }
 
 .dialog-message p {
