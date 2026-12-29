@@ -152,7 +152,7 @@ async function onLocalBranchChange() {
   }
 }
 
-async function handlePush() {
+async function executePush(pulled = false) {
   if (!remote.value) {
     error.value = t('push.selectRemoteError')
     return
@@ -171,7 +171,7 @@ async function handlePush() {
       localBranch.value,
       remoteBranch.value.trim(),
     )
-    emit('pushed')
+    emit('pushed', { pulled })
     emit('close')
   } catch (e) {
     const info = classifyPushError(String(e))
@@ -190,6 +190,10 @@ async function handlePush() {
   }
 }
 
+function handlePush() {
+  return executePush(false)
+}
+
 /**
  * 推送被拒（非快进）时的一键修复：先以 merge 方式拉取远程新提交，成功后再重试推送。
  * - 拉取成功 → 清除被拒状态并重试推送；
@@ -202,7 +206,7 @@ async function onPullAndPush() {
     await pullWithStrategy(props.repoPath, 'merge')
     rejected.value = false
     isPulling.value = false
-    await handlePush()
+    await executePush(true)
   } catch (e) {
     const msg = typeof e === 'string' ? e : (e?.toString?.() || String(e))
     if (msg.startsWith('PULL_CONFLICT:')) {

@@ -719,6 +719,7 @@ async function loadRepoData(withFullBranches = false) {
   if (!repoPath.value) return
   // 固定本次加载的目标路径：异步回调里用它做「期间是否已切库」校验，避免旧仓库数据覆盖新仓库
   const path = repoPath.value
+  const branchSeq = ++branchRefreshSeq
   // 切库时丢弃上一仓库的分支计数缓存；同库刷新则保留，供阶段 2 轻量数据补齐徽章。
   resetBranchCountsForPath(path)
   // 首屏门闩：任一关键数据回来就开，不再"全回来才开"，也没有 5 秒兜底。
@@ -760,7 +761,7 @@ async function loadRepoData(withFullBranches = false) {
       .then((data) => {
         if (repoPath.value !== path) return
         if (data.current_branch !== null) currentBranch.value = data.current_branch
-        if (data.branches !== null) {
+        if (data.branches !== null && (branchSeq === branchRefreshSeq || branches.value.length === 0)) {
           branches.value = applyBranchCounts(data.branches)
           currentBranch.value = data.branches.find(b => b.is_current)?.name || currentBranch.value
         }
@@ -864,13 +865,15 @@ function rememberBranchCounts(list: Branch[]) {
 // 首屏仍走轻量数据，阶段 3 的 idle 后台任务无条件触发，
 // 这样未选中的本地分支也能显示上传/下拉数量。
 // 单飞按仓库隔离：同一仓库并发只跑一次，切库时新仓库仍可立即发起。
+let branchRefreshSeq = 0
 let fullBranchesInFlightPath = ''
 async function loadFullBranches(targetPath: string = repoPath.value) {
   if (!targetPath || fullBranchesInFlightPath === targetPath) return
   fullBranchesInFlightPath = targetPath
+  const seq = ++branchRefreshSeq
   try {
     const full = await getBranches(targetPath, true)
-    if (repoPath.value !== targetPath) return
+    if (repoPath.value !== targetPath || seq !== branchRefreshSeq) return
     if (branchCountsPath !== targetPath) {
       branchCountsPath = targetPath
       branchCounts = new Map()
@@ -885,6 +888,55 @@ async function loadFullBranches(targetPath: string = repoPath.value) {
   }
 }
 
+// 原地更新分支 ahead/behind 数量，避免推送后清空重建分支面板导致整块闪烁或滚动位置丢失。
+// 若是首次 push -u 在远端新建了跟踪分支，仅增量补入新远程分支，不动现有分支节点。
+function syncBranchCountsInPlace(full: Branch[]) {
+  if (branches.value.length === 0) {
+    branches.value = full
+    return
+  }
+  const freshMap = new Map(full.map(b => [`${b.is_remote ? 'r' : 'l'}:${b.name}`, b]))
+  for (const existing of branches.value) {
+    const next = freshMap.get(`${existing.is_remote ? 'r' : 'l'}:${existing.name}`)
+    if (!next) continue
+    if (existing.ahead !== next.ahead) existing.ahead = next.ahead
+    if (existing.behind !== next.behind) existing.behind = next.behind
+  }
+  const existingKeys = new Set(branches.value.map(b => `${b.is_remote ? 'r' : 'l'}:${b.name}`))
+  for (const next of full) {
+    if (next.is_remote && !existingKeys.has(`r:${next.name}`)) {
+      branches.value.push(next)
+    }
+  }
+}
+
+// 推送成功后的轻量刷新：不调用 loadRepoData 清空整页，仅原地更新分支 ahead/behind 数量，
+// 并静默同步提交日志上的远端 ref 标记；若经由「拉取并推送」合并过远端提交，额外静默刷新文件状态。
+async function refreshAfterPush(targetPath: string = repoPath.value, options?: { pulled?: boolean }) {
+  if (!targetPath) return
+  const seq = ++branchRefreshSeq
+  try {
+    const full = await getBranches(targetPath, true)
+    if (repoPath.value !== targetPath || seq !== branchRefreshSeq) return
+    if (branchCountsPath !== targetPath) {
+      branchCountsPath = targetPath
+      branchCounts = new Map()
+    }
+    rememberBranchCounts(full)
+    syncBranchCountsInPlace(full)
+  } catch (e) {
+    console.error('推送后更新分支数量失败:', e)
+  }
+  if (repoPath.value !== targetPath) return
+  void refreshCommitsForRefs()
+  if (!upstreamBranch.value) {
+    void loadUpstreamInfo()
+  }
+  if (options?.pulled) {
+    void refreshFileStatusesAuto()
+  }
+}
+
 // 后台静默 fetch：网络失败不打扰用户，只在成功后刷新轻量分支信息（含当前分支 ahead/behind）。
 // 单飞 + 路径校验：切库期间旧请求不能污染新仓库状态，也不排队堆积网络请求。
 let autoFetchInFlight = false
@@ -895,10 +947,13 @@ async function runAutoFetch(targetPath: string = repoPath.value) {
   try {
     const fetched = await fetchAllSilent(targetPath)
     if (!fetched || repoPath.value !== targetPath) return
+    const seq = ++branchRefreshSeq
     const light = await getBranches(targetPath, false)
     // 轻量结果只算当前分支；非当前分支沿用后台全量补齐的缓存，
     // 否则每次自动 fetch 都会把其它分支的徽章清零。
-    if (repoPath.value === targetPath) branches.value = applyBranchCounts(light)
+    if (repoPath.value === targetPath && seq === branchRefreshSeq) {
+      branches.value = applyBranchCounts(light)
+    }
   } catch (e) {
     // 自动同步失败属于后台噪声：不 toast、不覆盖界面，用户手动拉取时仍会给出完整错误。
     console.debug('后台 fetch 已跳过:', e)
@@ -1389,7 +1444,7 @@ async function handleCommitAndPush() {
     }
     await pushChanges(repoPath.value, upstream.remote, committedBranch, upstream.remote_branch)
     showToast(t('repository.pushSuccess'), 'success')
-    loadRepoData()
+    void refreshAfterPush(repoPath.value)
   } catch (e: any) {
     console.error('Push error:', e)
     const info = classifyPushError(typeof e === 'string' ? e : (e?.toString?.() || String(e)))
@@ -2163,7 +2218,7 @@ async function handlePush(branchName = currentBranch.value, showRecoveryDialog =
 
     await pushChanges(repoPath.value, remote, branch, remoteBranch)
     showToast(t('repository.pushSuccess'), 'success')
-    loadRepoData()
+    void refreshAfterPush(repoPath.value)
   } catch (e: any) {
     console.error('Push error:', e)
     const info = classifyPushError(typeof e === 'string' ? e : (e?.toString?.() || String(e)))
@@ -2275,8 +2330,8 @@ async function handleDeleteRemoteBranch(payload: { remote: string; remoteBranch:
   }
 }
 
-function handlePushed() {
-  loadRepoData()
+function handlePushed(payload?: { pulled?: boolean }) {
+  void refreshAfterPush(repoPath.value, payload)
   showToast(t('repository.pushSuccess'), 'success')
 }
 
@@ -2350,6 +2405,7 @@ async function refreshCommitsForRefs() {
   try {
     const limit = Math.max(commits.value.length, 50)
     const fresh = await getCommits(path, limit, 0)
+    if (repoPath.value !== path) return
     commits.value = fresh
     noMoreCommits.value = fresh.length < limit
     loadingMoreCommits.value = false

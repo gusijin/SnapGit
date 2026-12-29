@@ -342,6 +342,7 @@ pub(crate) async fn push(
             .map_err(|e| format!("无法执行 git 命令: {}", e))?;
 
         if output.status.success() {
+            invalidate_repo_caches(&repo_path);
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
