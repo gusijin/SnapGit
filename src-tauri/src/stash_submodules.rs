@@ -37,6 +37,7 @@ pub(crate) async fn stash_create(
         let output = cmd
             .output()
             .map_err(|e| format!("无法执行 git stash 命令: {}", e))?;
+        invalidate_repo_caches(&repo_path);
 
         if output.status.success() {
             Ok(())
@@ -61,13 +62,14 @@ pub(crate) async fn stash_list(repo_path: String) -> Result<Vec<StashEntry>> {
         let _guard = git_read_guard();
 
         // 使用机器可读格式，避免依赖 Git 的本地化前缀和默认列布局。
+        // 注意：绝不能加 --date=...，否则 %gd 会从 stash@{0} 变成 stash@{时间戳}，
+        // 导致 git stash drop 返回退出码 0 却未实际删除储藏，且 pop/rename 校验失败。
         let output = git_command()
             .arg("-C")
             .arg(&repo_path)
             .arg("stash")
             .arg("list")
             .arg("--format=%gd%x00%gs")
-            .arg("--date=local")
             .output()
             .map_err(|e| format!("无法执行 git stash list 命令: {}", e))?;
 
@@ -93,7 +95,12 @@ pub(crate) async fn stash_list(repo_path: String) -> Result<Vec<StashEntry>> {
             else {
                 continue;
             };
-            let index: i64 = index_str.parse().unwrap_or(0);
+            let Ok(index) = index_str.parse::<i64>() else {
+                continue;
+            };
+            if index < 0 {
+                continue;
+            }
             let (branch, message) = parse_stash_rest(subject);
             entries.push(StashEntry {
                 index,
@@ -104,8 +111,8 @@ pub(crate) async fn stash_list(repo_path: String) -> Result<Vec<StashEntry>> {
             });
         }
 
-        // 按 index 倒序（最新在前）
-        entries.sort_by_key(|b| std::cmp::Reverse(b.index));
+        // 按 index 升序（Git 中 stash@{0} 为最新储藏，最新在前）
+        entries.sort_by_key(|entry| entry.index);
         Ok(entries)
     })
     .await
@@ -142,6 +149,7 @@ pub(crate) async fn stash_apply(
 ) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let _guard = git_write_guard();
+        validate_stash_ref(&stash_ref)?;
 
         let mut cmd = git_command();
         cmd.arg("-C").arg(&repo_path).arg("stash").arg("apply");
@@ -154,6 +162,7 @@ pub(crate) async fn stash_apply(
         let output = cmd
             .output()
             .map_err(|e| format!("无法执行 git stash apply 命令: {}", e))?;
+        invalidate_repo_caches(&repo_path);
 
         if output.status.success() {
             Ok(())
@@ -175,6 +184,7 @@ pub(crate) async fn stash_apply(
 pub(crate) async fn stash_drop(repo_path: String, stash_ref: String) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let _guard = git_write_guard();
+        validate_stash_ref(&stash_ref)?;
 
         let output = git_command()
             .arg("-C")
@@ -184,17 +194,19 @@ pub(crate) async fn stash_drop(repo_path: String, stash_ref: String) -> Result<(
             .arg(&stash_ref)
             .output()
             .map_err(|e| format!("无法执行 git stash drop 命令: {}", e))?;
+        invalidate_repo_caches(&repo_path);
 
         if output.status.success() {
             Ok(())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let msg = if stderr.trim().is_empty() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let msg = format!("{}{}", stderr, stdout);
+            Err(if msg.trim().is_empty() {
                 "删除储藏失败".to_string()
             } else {
-                stderr.to_string()
-            };
-            Err(msg)
+                msg
+            })
         }
     })
     .await
@@ -638,4 +650,123 @@ pub(crate) async fn remove_submodule(repo_path: String, path: String) -> Result<
     })
     .await
     .map_err(|e| format!("移除子模块失败: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_STASH_TEST_REPO: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_repo_dir(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let id = NEXT_STASH_TEST_REPO.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "snapgit-stash-{}-{}-{}-{}",
+            name,
+            std::process::id(),
+            unique,
+            id
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn git(path: &Path, args: &[&str]) {
+        let output = run_git_output(path.to_str().unwrap(), args, "test git failed").unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn stash_list_uses_numeric_refs_and_stash_drop_removes_entry() {
+        let path = temp_repo_dir("drop");
+        let repo_str = path.to_str().unwrap().to_string();
+        git(&path, &["init", "-b", "main"]);
+        git(&path, &["config", "user.name", "SnapGit Tests"]);
+        git(&path, &["config", "user.email", "tests@snapgit.local"]);
+        fs::write(path.join("file.txt"), "initial\n").unwrap();
+        git(&path, &["add", "file.txt"]);
+        git(&path, &["commit", "-m", "initial"]);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        fs::write(path.join("file.txt"), "first change\n").unwrap();
+        runtime
+            .block_on(stash_create(repo_str.clone(), "first".to_string(), true, false))
+            .unwrap();
+
+        fs::write(path.join("file.txt"), "second change\n").unwrap();
+        runtime
+            .block_on(stash_create(repo_str.clone(), "second".to_string(), true, false))
+            .unwrap();
+
+        let listed = runtime.block_on(stash_list(repo_str.clone())).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].index, 0);
+        assert_eq!(listed[0].stash_ref, "stash@{0}");
+        assert_eq!(listed[0].message, "second");
+        assert_eq!(listed[1].index, 1);
+        assert_eq!(listed[1].stash_ref, "stash@{1}");
+        assert_eq!(listed[1].message, "first");
+
+        // Date-based ref must be rejected rather than silently succeeding
+        assert!(runtime
+            .block_on(stash_drop(
+                repo_str.clone(),
+                "stash@{Tue Dec 29 08:51:01 2026}".to_string(),
+            ))
+            .is_err());
+
+        // Drop the newest stash returned by stash_list and confirm it is actually removed
+        runtime
+            .block_on(stash_drop(repo_str.clone(), listed[0].stash_ref.clone()))
+            .unwrap();
+        let remaining = runtime.block_on(stash_list(repo_str.clone())).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].index, 0);
+        assert_eq!(remaining[0].stash_ref, "stash@{0}");
+        assert_eq!(remaining[0].message, "first");
+
+        // Rename and pop should also work seamlessly with the returned stash_ref
+        runtime
+            .block_on(stash_rename(
+                repo_str.clone(),
+                remaining[0].stash_ref.clone(),
+                "renamed first".to_string(),
+            ))
+            .unwrap();
+        let after_rename = runtime.block_on(stash_list(repo_str.clone())).unwrap();
+        assert_eq!(after_rename.len(), 1);
+        assert_eq!(after_rename[0].message, "renamed first");
+
+        runtime
+            .block_on(stash_pop(
+                repo_str.clone(),
+                after_rename[0].stash_ref.clone(),
+            ))
+            .unwrap();
+        let empty = runtime.block_on(stash_list(repo_str)).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(
+            fs::read_to_string(path.join("file.txt")).unwrap().trim_end(),
+            "first change"
+        );
+
+        let _ = fs::remove_dir_all(path);
+    }
 }
