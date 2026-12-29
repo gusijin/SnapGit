@@ -87,11 +87,8 @@ pub(crate) fn open_repository(path: String) -> Result<RepositoryInfo> {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "unknown".to_string());
-        let current_branch = repo
-            .head()
-            .ok()
-            .and_then(|h| h.shorthand().map(|s| s.to_string()))
-            .unwrap_or_else(|| "main".to_string());
+        let current_branch =
+            current_branch_name(&repo).unwrap_or_else(|| "HEAD".to_string());
 
         Ok(RepositoryInfo {
             path: path.clone(),
@@ -125,11 +122,8 @@ pub(crate) fn init_repository(repo_path: String) -> Result<RepositoryInfo> {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "unknown".to_string());
-    let current_branch = repo
-        .head()
-        .ok()
-        .and_then(|h| h.shorthand().map(|s| s.to_string()))
-        .unwrap_or_else(|| "main".to_string());
+    let current_branch =
+        current_branch_name(&repo).unwrap_or_else(|| "main".to_string());
 
     Ok(RepositoryInfo {
         path: repo_path,

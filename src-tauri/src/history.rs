@@ -126,15 +126,9 @@ pub(crate) async fn get_branches(repo_path: String, full: Option<bool>) -> Resul
         // 用闭包包住：所有 `?` 都先回到这里，
         // 保证仓库实例一定归还 REPO_CACHE（open_repo 是 remove 语义）。
         let result = (|| -> Result<Vec<Branch>> {
-            // 空仓库（unborn HEAD）：HEAD 文件指向 `refs/heads/<name>` 但没有 commit，
-            // `repo.head()` 会返回 Err。这里 fallback 到默认分支名（"main"），
-            // 分支列表天然为 Vec::new()，与「还没有任何分支」的事实一致。
-            // 前端分支面板进入空状态即可，绝不让整段挂在 `head.shorthand()?` 上。
-            let current_branch = repo
-                .head()
-                .ok()
-                .and_then(|h| h.shorthand().map(|s| s.to_string()))
-                .unwrap_or_else(|| "main".to_string());
+            // 游离 HEAD 返回 None（不标记任何分支为当前）；空仓库（unborn HEAD）时
+            // repo.branches(None) 天然为空，不会因 repo.head() 失败中断。
+            let current_branch = current_branch_name(&repo);
 
             let mut branches = Vec::new();
 
@@ -146,8 +140,8 @@ pub(crate) async fn get_branches(repo_path: String, full: Option<bool>) -> Resul
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| "unknown".to_string());
 
-                let is_current = name == current_branch;
                 let is_remote = branch_type == BranchType::Remote;
+                let is_current = !is_remote && current_branch.as_deref() == Some(name.as_str());
 
                 // 过滤掉远程的 HEAD 符号引用（如 origin/HEAD），它不是真实分支
                 if is_remote && name.ends_with("/HEAD") {

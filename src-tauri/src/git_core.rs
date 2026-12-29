@@ -156,6 +156,46 @@ pub(crate) fn open_repo(repo_path: &str) -> Result<git2::Repository> {
     open_repo_raw(repo_path).map_err(|e| e.to_string())
 }
 
+/// 解析仓库当前检出的本地分支名。
+/// - 正常分支（HEAD -> refs/heads/<name>）：返回 Some("<name>")
+/// - 空仓库（unborn HEAD，尚无 commit 但 HEAD 指向 refs/heads/<name>）：返回 Some("<name>")
+/// - 游离 HEAD（HEAD 直接指向 commit）：返回 None
+///
+/// 注意：libgit2 的 `repo.head()` 会解引用符号引用 HEAD，返回的直接是目标分支引用
+/// （`refs/heads/<name>`），其 `symbolic_target()` 恒为 None，不能拿它判游离 HEAD，
+/// 必须用 `repo.head_detached()` / `head.is_branch()` 判断。
+pub(crate) fn current_branch_name(repo: &git2::Repository) -> Option<String> {
+    if repo.head_detached().unwrap_or(false) {
+        return None;
+    }
+    if let Ok(head) = repo.head() {
+        if head.is_branch() {
+            let name = head
+                .name()
+                .and_then(|n| n.strip_prefix("refs/heads/"))
+                .or_else(|| head.shorthand());
+            if let Some(name) = name {
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+        return None;
+    }
+    // unborn HEAD（刚 git init、尚无提交）：repo.head() 返回 UnbornBranch，
+    // 直接读取未解引用的 HEAD 符号引用以取出初始分支名（如 refs/heads/main -> main）。
+    if let Ok(head_ref) = repo.find_reference("HEAD") {
+        if let Some(target) = head_ref.symbolic_target() {
+            if let Some(name) = target.strip_prefix("refs/heads/") {
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// 查询当前是否有 Git 操作正在执行（供关闭窗口前的确认弹窗使用）。
 #[command]
 pub(crate) fn is_git_busy() -> bool {
@@ -607,5 +647,51 @@ mod path_tests {
             .expect("src-tauri should have a project root");
         assert!(resolve_repo_relative_path(repo.to_str().unwrap(), "../outside.txt").is_err());
         assert!(resolve_repo_relative_path(repo.to_str().unwrap(), "/outside.txt").is_err());
+    }
+
+    #[test]
+    fn current_branch_name_handles_unborn_attached_and_detached_head() {
+        use super::current_branch_name;
+
+        let dir = std::env::temp_dir().join(format!(
+            "snapgit-branch-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut opts = git2::RepositoryInitOptions::new();
+        opts.initial_head("main");
+        let repo = git2::Repository::init_opts(&dir, &opts).unwrap();
+
+        // 1. Unborn HEAD (empty repo)
+        assert_eq!(current_branch_name(&repo).as_deref(), Some("main"));
+
+        // 2. Normal attached branch after initial commit
+        let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+        let tree_id = repo.index().unwrap().write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let commit_id = repo
+            .commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
+            .unwrap();
+        assert_eq!(current_branch_name(&repo).as_deref(), Some("main"));
+
+        // 3. Branch name containing slash
+        let commit = repo.find_commit(commit_id).unwrap();
+        repo.branch("feature/demo", &commit, false).unwrap();
+        repo.set_head("refs/heads/feature/demo").unwrap();
+        assert_eq!(current_branch_name(&repo).as_deref(), Some("feature/demo"));
+
+        // 4. Detached HEAD
+        repo.set_head_detached(commit_id).unwrap();
+        assert_eq!(current_branch_name(&repo), None);
+
+        drop(commit);
+        drop(tree);
+        drop(repo);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

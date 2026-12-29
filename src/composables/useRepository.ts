@@ -760,10 +760,14 @@ async function loadRepoData(withFullBranches = false) {
     const initialReady = getInitialData(path)
       .then((data) => {
         if (repoPath.value !== path) return
-        if (data.current_branch !== null) currentBranch.value = data.current_branch
-        if (data.branches !== null && (branchSeq === branchRefreshSeq || branches.value.length === 0)) {
-          branches.value = applyBranchCounts(data.branches)
-          currentBranch.value = data.branches.find(b => b.is_current)?.name || currentBranch.value
+        if (branchSeq === branchRefreshSeq || branches.value.length === 0) {
+          if (data.current_branch !== null) currentBranch.value = data.current_branch
+          if (data.branches !== null) {
+            branches.value = applyBranchCounts(data.branches)
+            syncCurrentBranchFromList(data.branches)
+          }
+        } else if (data.current_branch !== null && !currentBranch.value) {
+          currentBranch.value = data.current_branch
         }
         branchListReady.value = true
         if (data.commits !== null) {
@@ -809,13 +813,16 @@ async function loadRepoData(withFullBranches = false) {
           pullConflictActive.value = state.kind !== 'none'
         })
         .catch(() => {})
-      // 全量 ahead/behind（逐分支图遍历，最重）放在 idle 后台跑：不阻塞首屏，
-      // 但打开仓库后未选中的本地分支也会自动显示上传/下拉数量。
+      // 全量 ahead/behind（逐分支图遍历，最重）与上游信息都在首屏合并请求结束后触发：
+      // 1) 不与 getInitialData 抢占锁与分支刷新序号，避免提前推进 branchRefreshSeq；
+      // 2) 保证 loadUpstreamInfo 运行时 currentBranch 已完成校准。
       // withFullBranches 保留为兼容参数（refreshAll 仍传 true），行为已统一。
       void withFullBranches
-      loadFullBranches(path)
-      // 工作区状态弹窗：补齐上游跟踪分支与远程地址（此时 currentBranch 已校准）
-      loadUpstreamInfo()
+      initialReady.then(() => {
+        if (repoPath.value !== path) return
+        void loadFullBranches(path)
+        void loadUpstreamInfo()
+      })
     }
     const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback
     if (typeof ric === 'function') {
@@ -861,6 +868,16 @@ function rememberBranchCounts(list: Branch[]) {
   }
 }
 
+function syncCurrentBranchFromList(list: Branch[]) {
+  const current = list.find(b => b.is_current)
+  if (current) {
+    currentBranch.value = current.name
+  } else if (list.length > 0) {
+    // 仓库已有分支但无一标记 is_current：处于游离 HEAD
+    currentBranch.value = ''
+  }
+}
+
 // 后台补齐全部分支的 ahead/behind（逐分支图遍历，最重的一项）。
 // 首屏仍走轻量数据，阶段 3 的 idle 后台任务无条件触发，
 // 这样未选中的本地分支也能显示上传/下拉数量。
@@ -880,6 +897,8 @@ async function loadFullBranches(targetPath: string = repoPath.value) {
     }
     rememberBranchCounts(full)
     branches.value = full
+    syncCurrentBranchFromList(full)
+    branchListReady.value = true
     perfMark('全量 ahead/behind 完成（分支徽章已补齐）')
   } catch (e) {
     console.error('加载全量分支信息失败:', e)
@@ -924,6 +943,7 @@ async function refreshAfterPush(targetPath: string = repoPath.value, options?: {
     }
     rememberBranchCounts(full)
     syncBranchCountsInPlace(full)
+    syncCurrentBranchFromList(full)
   } catch (e) {
     console.error('推送后更新分支数量失败:', e)
   }
@@ -953,6 +973,7 @@ async function runAutoFetch(targetPath: string = repoPath.value) {
     // 否则每次自动 fetch 都会把其它分支的徽章清零。
     if (repoPath.value === targetPath && seq === branchRefreshSeq) {
       branches.value = applyBranchCounts(light)
+      syncCurrentBranchFromList(light)
     }
   } catch (e) {
     // 自动同步失败属于后台噪声：不 toast、不覆盖界面，用户手动拉取时仍会给出完整错误。
